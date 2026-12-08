@@ -2,7 +2,9 @@ package p2p
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -113,5 +115,152 @@ func TestStallWatch(t *testing.T) {
 	unlimited.stalled(10, 0, start)
 	if unlimited.stalled(10, 0, start.Add(time.Hour)) {
 		t.Fatal("stalled without a limit")
+	}
+}
+
+// The end-of-transfer wait lasts for as long as the buffer is getting
+// smaller, and gives up once it has not shrunk for the idle time.
+func TestWaitDrainFollowsProgressNotTheClock(t *testing.T) {
+	idle := 60 * time.Millisecond
+	var noLimit atomic.Int64
+	open := make(chan struct{})
+
+	// Shrinks by one step every 20 ms for 400 ms: far longer than idle.
+	var left atomic.Int64
+	left.Store(20)
+	stop := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for left.Load() > 0 {
+			select {
+			case <-tick.C:
+				left.Add(-1)
+			case <-stop:
+				return
+			}
+		}
+	}()
+	start := time.Now()
+	drained := waitDrain(func() uint64 { return uint64(left.Load()) }, idle, &noLimit, open, time.Millisecond)
+	close(stop)
+	if !drained {
+		t.Fatalf("gave up after %s on a buffer that was still shrinking (%d left)", time.Since(start), left.Load())
+	}
+	if took := time.Since(start); took < 5*idle {
+		t.Fatalf("drained in %s; the test meant to outlast the idle time several times", took)
+	}
+
+	// Stuck: gives up after about the idle time.
+	start = time.Now()
+	if waitDrain(func() uint64 { return 4096 }, idle, &noLimit, open, time.Millisecond) {
+		t.Fatal("reported a stuck buffer as drained")
+	}
+	if took := time.Since(start); took < idle || took > 10*idle {
+		t.Fatalf("gave up on a stuck buffer after %s, want about %s", took, idle)
+	}
+
+	// A shorter stall limit wins over the idle time.
+	var limit atomic.Int64
+	limit.Store(int64(20 * time.Millisecond))
+	start = time.Now()
+	if waitDrain(func() uint64 { return 4096 }, time.Hour, &limit, open, time.Millisecond) {
+		t.Fatal("reported a stuck buffer as drained")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("stall limit of 20 ms took %s", took)
+	}
+
+	// A closed peer ends the wait at once.
+	closed := make(chan struct{})
+	close(closed)
+	if waitDrain(func() uint64 { return 4096 }, time.Hour, &noLimit, closed, time.Millisecond) {
+		t.Fatal("reported a closed peer as drained")
+	}
+}
+
+// connectedPair returns two peers with an open data channel between them,
+// over loopback and without any STUN server.
+func connectedPair(t *testing.T) (offerer, answerer *Peer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	offerer, err := NewPeerWithSTUN(RoleOfferer, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answerer, err = NewPeerWithSTUN(RoleAnswerer, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { offerer.Close(); answerer.Close() })
+
+	forward := func(from, to *Peer) {
+		for c := range from.LocalICECandidates() {
+			raw, _ := json.Marshal(c)
+			_ = to.AddICECandidate(raw)
+		}
+	}
+	offer, err := offerer.CreateOffer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := answerer.SetRemoteOffer(ctx, offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := offerer.SetRemoteAnswer(ctx, answer); err != nil {
+		t.Fatal(err)
+	}
+	go forward(offerer, answerer)
+	go forward(answerer, offerer)
+	if err := offerer.WaitOpen(ctx); err != nil {
+		t.Fatalf("offerer: %v", err)
+	}
+	if err := answerer.WaitOpen(ctx); err != nil {
+		t.Fatalf("answerer: %v", err)
+	}
+	return offerer, answerer
+}
+
+// Everything the other side sent before it closed reaches the reader, also
+// when the reader starts late. The receiving side used to tear down as soon
+// as it saw the close and dropped what it had not handed over yet: all but
+// the first 32 or so messages here.
+func TestMessagesSentBeforeTheOtherSideClosedAreAllDelivered(t *testing.T) {
+	sender, receiver := connectedPair(t)
+
+	const count, size = 56, 16 << 10 // 896 KiB: fits the receive window, so all of it is acknowledged
+	for i := 0; i < count; i++ {
+		msg := make([]byte, size)
+		msg[0] = byte(i)
+		if err := sender.Send(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !sender.WaitDrain(5 * time.Second) {
+		t.Fatal("the send buffer did not empty")
+	}
+	sender.Close()
+
+	time.Sleep(300 * time.Millisecond) // the close has arrived; nothing has been read yet
+	got := 0
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case msg, ok := <-receiver.Messages():
+			if !ok {
+				if got != count {
+					t.Fatalf("the reader got %d of %d messages that were sent and acknowledged before the close", got, count)
+				}
+				return
+			}
+			if len(msg) != size || msg[0] != byte(got) {
+				t.Fatalf("message %d: %d bytes, first byte %d", got, len(msg), msg[0])
+			}
+			got++
+		case <-timeout:
+			t.Fatalf("the channel did not end; %d of %d messages read", got, count)
+		}
 	}
 }

@@ -389,22 +389,26 @@ func (p *Peer) WaitDrain(idle time.Duration) bool {
 	if p.dc == nil {
 		return true
 	}
+	return waitDrain(p.dc.BufferedAmount, idle, &p.stallLimit, p.closed, 10*time.Millisecond)
+}
+
+func waitDrain(bufferedAmount func() uint64, idle time.Duration, stallLimit *atomic.Int64, closed <-chan struct{}, poll time.Duration) bool {
 	var watch stallWatch
 	for {
-		buffered := p.dc.BufferedAmount()
+		buffered := bufferedAmount()
 		if buffered == 0 {
 			return true
 		}
 		limit := idle
-		if stall := time.Duration(p.stallLimit.Load()); stall > 0 && stall < limit {
+		if stall := time.Duration(stallLimit.Load()); stall > 0 && stall < limit {
 			limit = stall
 		}
 		if limit <= 0 || watch.stalled(buffered, limit, time.Now()) {
 			return false
 		}
 		select {
-		case <-time.After(10 * time.Millisecond):
-		case <-p.closed:
+		case <-time.After(poll):
+		case <-closed:
 			return false
 		}
 	}

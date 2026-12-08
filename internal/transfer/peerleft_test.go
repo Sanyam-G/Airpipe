@@ -175,7 +175,7 @@ func TestReceiverKeepsReadingAfterTheSenderLeftHint(t *testing.T) {
 	for off := transfer.ChunkSize; off < len(content); off += transfer.ChunkSize {
 		end := min(off+transfer.ChunkSize, len(content))
 		h.send(transfer.NewChunkMessage(content[off:end]))
-		time.Sleep(100 * time.Millisecond) // slower than loopback, well inside the grace
+		time.Sleep(60 * time.Millisecond) // slower than loopback, well inside the grace
 	}
 	h.send(transfer.NewCompleteMessage())
 	h.send(transfer.NewSessionEndMessage())
@@ -273,7 +273,7 @@ func TestSenderReportsAReceiverThatLeft(t *testing.T) {
 	defer transfer.SetPeerLeftGraceForTest(400 * time.Millisecond)()
 	wsURL, _ := startRealRelay(t)
 	key, _ := crypto.GenerateKey()
-	path, _ := randomFile(t, 48<<20) // more than the send buffer holds
+	path, _ := randomFile(t, 20<<20) // more than the send buffer holds
 
 	_, result := startSender(t, wsURL, key, path)
 	h := dialHandReceiver(t, wsURL, key)
@@ -352,7 +352,7 @@ func TestSenderKeepsSendingAfterTheReceiverLeftHint(t *testing.T) {
 // The relay goes away in the middle of a direct transfer. That is not the
 // other side leaving: both ends finish.
 func TestDirectTransferSurvivesTheRelayGoingAway(t *testing.T) {
-	defer transfer.SetPeerLeftGraceForTest(400 * time.Millisecond)()
+	defer transfer.SetPeerLeftGraceForTest(200 * time.Millisecond)()
 	wsURL, srv := startRealRelay(t)
 	key, _ := crypto.GenerateKey()
 	dest := t.TempDir()
@@ -366,11 +366,11 @@ func TestDirectTransferSurvivesTheRelayGoingAway(t *testing.T) {
 	h.send(meta)
 	h.send(transfer.NewChunkMessage(content[:transfer.ChunkSize]))
 
-	srv.CloseClientConnections() // no close frame: an abnormal end of both sockets
-	time.Sleep(600 * time.Millisecond)
+	srv.CloseClientConnections()       // no close frame: an abnormal end of both sockets
+	time.Sleep(300 * time.Millisecond) // longer than the grace
 	for off := transfer.ChunkSize; off < len(content); off += transfer.ChunkSize {
 		h.send(transfer.NewChunkMessage(content[off : off+transfer.ChunkSize]))
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	h.send(transfer.NewCompleteMessage())
 	h.send(transfer.NewSessionEndMessage())
@@ -422,59 +422,5 @@ func TestSenderReportsSuccessWhenTheReceiverFinishesAndCloses(t *testing.T) {
 		if sendErr != nil {
 			t.Fatalf("%d bytes: the receiver has the whole file, the sender reported: %v (direct: %v)", size, sendErr, transportWasDirect)
 		}
-	}
-}
-
-// A receiver on a slow link is still taking data when the sender has written
-// its last byte. The sender keeps the connection for as long as its buffer is
-// getting smaller, however long that takes; it used to close after a fixed
-// time and print "Sent" with the end of the file still in its buffer.
-func TestSenderWaitsForASlowReceiverToTakeTheBuffer(t *testing.T) {
-	defer transfer.SetDrainIdleForTest(time.Second)()
-	wsURL, _ := startRealRelay(t)
-	key, _ := crypto.GenerateKey()
-	path, content := randomFile(t, 12<<20)
-
-	s := transfer.NewSender(wsURL, leftToken, key)
-	s.P2POptions = transfer.P2POptions{STUN: []string{}}
-	if err := s.ConnectLive(); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	sent := make(chan error, 1)
-	go func() {
-		if err := s.WaitForPeer(10 * time.Second); err != nil {
-			sent <- err
-			return
-		}
-		sent <- s.SendFiles([]string{path}, nil)
-	}()
-
-	h := dialHandReceiver(t, wsURL, key)
-	var got bytes.Buffer
-	sawEnd := false
-	for data := range h.peer.Messages() {
-		time.Sleep(20 * time.Millisecond) // about 3 MiB/s: the last buffer takes over 2 s
-		plain, err := crypto.Decrypt(data, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		msg, err := transfer.DecodeMessage(plain)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if msg.Type == transfer.MsgTypeChunk {
-			got.Write(msg.Payload)
-		}
-		if msg.Type == transfer.MsgTypeSessionEnd {
-			sawEnd = true
-			break
-		}
-	}
-	if err := <-sent; err != nil {
-		t.Fatalf("send: %v", err)
-	}
-	if !sawEnd || !bytes.Equal(got.Bytes(), content) {
-		t.Fatalf("the sender reported success; the receiver got %d of %d bytes, end of session seen: %v", got.Len(), len(content), sawEnd)
 	}
 }
