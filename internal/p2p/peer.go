@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -78,6 +79,9 @@ type Peer struct {
 	localCandidates chan webrtc.ICECandidateInit
 	dataChannelOpen chan struct{}
 	incoming        chan []byte
+
+	// stallLimit is a time.Duration; see SetStallLimit.
+	stallLimit atomic.Int64
 
 	closed     chan struct{}
 	closedOnce sync.Once // guards closed
@@ -250,11 +254,43 @@ func (p *Peer) WaitOpen(ctx context.Context) error {
 	}
 }
 
+// ErrStalled is returned by Send when a stall limit is set and the other side
+// took no data for that long.
+var ErrStalled = errors.New("the other side stopped taking data")
+
+// SetStallLimit makes Send and WaitDrain give up when the send buffer has not
+// shrunk for d. Zero (the default) means they wait as long as it takes. A
+// caller sets it once it has a reason to doubt the other side is still there.
+func (p *Peer) SetStallLimit(d time.Duration) { p.stallLimit.Store(int64(d)) }
+
+// stallWatch tracks whether the send buffer keeps shrinking.
+type stallWatch struct {
+	lowest   uint64
+	progress time.Time
+}
+
+// stalled reports whether buffered has not gone down for limit.
+func (w *stallWatch) stalled(buffered uint64, limit time.Duration, now time.Time) bool {
+	if w.progress.IsZero() || buffered < w.lowest {
+		w.lowest, w.progress = buffered, now
+		return false
+	}
+	return limit > 0 && now.Sub(w.progress) >= limit
+}
+
 func (p *Peer) Send(data []byte) error {
 	if p.dc == nil {
 		return errors.New("datachannel not ready")
 	}
-	for p.dc.BufferedAmount() > backpressureHighMark {
+	var watch stallWatch
+	for {
+		buffered := p.dc.BufferedAmount()
+		if buffered <= backpressureHighMark {
+			break
+		}
+		if watch.stalled(buffered, time.Duration(p.stallLimit.Load()), time.Now()) {
+			return ErrStalled
+		}
 		select {
 		case <-time.After(5 * time.Millisecond):
 		case <-p.closed:
@@ -305,21 +341,28 @@ func (p *Peer) Discard() {
 	go p.Close()
 }
 
-// WaitDrain blocks until the send buffer is empty, the timeout elapses, or
-// the peer closes. Call before Close() so the Complete message isn't dropped.
-func (p *Peer) WaitDrain(timeout time.Duration) {
+// WaitDrain blocks until the send buffer is empty, the timeout elapses, the
+// stall limit is reached, or the peer closes, and reports whether the buffer
+// emptied. Call before Close() so the Complete message isn't dropped.
+func (p *Peer) WaitDrain(timeout time.Duration) bool {
 	if p.dc == nil {
-		return
+		return true
 	}
 	deadline := time.Now().Add(timeout)
-	for p.dc.BufferedAmount() > 0 {
-		if time.Now().After(deadline) {
-			return
+	var watch stallWatch
+	for {
+		buffered := p.dc.BufferedAmount()
+		if buffered == 0 {
+			return true
+		}
+		now := time.Now()
+		if now.After(deadline) || watch.stalled(buffered, time.Duration(p.stallLimit.Load()), now) {
+			return false
 		}
 		select {
 		case <-time.After(10 * time.Millisecond):
 		case <-p.closed:
-			return
+			return false
 		}
 	}
 }

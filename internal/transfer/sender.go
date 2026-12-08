@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
@@ -35,6 +36,9 @@ type Sender struct {
 	transport senderTransport
 	// stopPeerWatch withdraws the close-on-cancel of the current peer.
 	stopPeerWatch func() bool
+	// receiverLeft is set when the relay reported that the receiver left
+	// the room during a direct-connection session.
+	receiverLeft atomic.Bool
 }
 
 func NewSender(relayURL, token string, key []byte) *Sender {
@@ -151,6 +155,9 @@ func (s *Sender) wsSendWire() func([]byte) error {
 func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) error, err error) {
 	switch s.transport {
 	case senderTransportP2P:
+		if s.receiverLeft.Load() {
+			return nil, ErrReceiverLeft
+		}
 		if s.peer == nil || !s.peer.IsOpen() {
 			return nil, fmt.Errorf("p2p transport closed")
 		}
@@ -167,9 +174,15 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 			s.transport = senderTransportWS
 			return s.wsSendWire(), nil
 		}
-		peer, nerr := negotiateSender(ctx, s.conn, s.key, s.P2POptions)
+		peer, reads, nerr := negotiateSender(ctx, s.conn, s.key, s.P2POptions)
 		if nerr == nil {
 			fmt.Fprintln(os.Stderr, "transport: p2p")
+			// From here a receiver that left is only doubted: sending goes
+			// on while the direct connection still takes data.
+			watchPeerLeft(tailReader(reads), func() {
+				s.receiverLeft.Store(true)
+				peer.SetStallLimit(peerLeftGrace)
+			})
 			if sigErr := writeSignalMsg(s.conn, s.key, NewP2PReadyMessage()); sigErr != nil {
 				peer.Close()
 				s.peer = nil
@@ -211,8 +224,14 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 		}
 		if streamErr := s.streamFile(sendWire, p, wrap); streamErr != nil {
 			if s.transport == senderTransportP2P && s.peer != nil {
-				s.peer.WaitDrain(10 * time.Second)
-				s.peer.Close()
+				if s.receiverLeft.Load() {
+					// Nobody is there to drain to.
+					s.peer.Discard()
+					streamErr = ErrReceiverLeft
+				} else {
+					s.peer.WaitDrain(10 * time.Second)
+					s.peer.Close()
+				}
 				s.peer = nil
 				s.transport = senderTransportIdle
 			}
@@ -228,7 +247,13 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 			s.transport = senderTransportIdle
 			return fmt.Errorf("send session end: %w", sigErr)
 		}
-		s.peer.WaitDrain(10 * time.Second)
+		// A receiver that left with data still unsent did not get it all.
+		if drained := s.peer.WaitDrain(10 * time.Second); !drained && s.receiverLeft.Load() {
+			s.peer.Discard()
+			s.peer = nil
+			s.transport = senderTransportIdle
+			return ErrReceiverLeft
+		}
 		return nil
 	}
 

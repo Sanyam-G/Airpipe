@@ -320,7 +320,7 @@ func isSessionEndReadErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) || errors.Is(err, ErrSenderLeft) {
 		return true
 	}
 	if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
@@ -373,7 +373,9 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 			stopWatch()
 			peer.Close()
 		}
-		return r.peerReader(peer), cleanup, nil, nil
+		senderLeft := make(chan struct{})
+		watchPeerLeft(tail, func() { close(senderLeft) })
+		return r.peerReader(peer, senderLeft), cleanup, nil, nil
 
 	case MsgTypeP2PFail:
 		return r.wsReader(), cleanup, nil, nil
@@ -419,23 +421,38 @@ func skipSignalling(read msgReader) msgReader {
 	}
 }
 
-func (r *Receiver) peerReader(peer *p2p.Peer) msgReader {
+// peerReader reads the direct connection. senderLeft is closed when the relay
+// reported that the sender left the room; from then on a read waits only
+// peerLeftGrace for the next message, since whatever was still on its way
+// arrives quickly or not at all.
+func (r *Receiver) peerReader(peer *p2p.Peer, senderLeft <-chan struct{}) msgReader {
 	return func() (Message, error) {
+		var data []byte
+		var ok bool
 		select {
-		case data, ok := <-peer.Messages():
-			if !ok {
-				return Message{}, io.EOF
-			}
-			plaintext, err := crypto.Decrypt(data, r.key)
-			if err != nil {
-				return Message{}, err
-			}
-			return DecodeMessage(plaintext)
+		case data, ok = <-peer.Messages():
 		case <-r.context().Done():
 			return Message{}, r.context().Err()
+		case <-senderLeft:
+			select {
+			case data, ok = <-peer.Messages():
+			case <-r.context().Done():
+				return Message{}, r.context().Err()
+			case <-time.After(peerLeftGrace):
+				peer.Discard()
+				return Message{}, ErrSenderLeft
+			}
 		case <-time.After(5 * time.Minute):
 			return Message{}, fmt.Errorf("p2p read timeout")
 		}
+		if !ok {
+			return Message{}, io.EOF
+		}
+		plaintext, err := crypto.Decrypt(data, r.key)
+		if err != nil {
+			return Message{}, err
+		}
+		return DecodeMessage(plaintext)
 	}
 }
 
@@ -536,6 +553,9 @@ func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(rece
 	for {
 		msg, err := read()
 		if err != nil {
+			if errors.Is(err, ErrSenderLeft) {
+				return "", err
+			}
 			return "", fmt.Errorf("read message: %w", err)
 		}
 		path, done, err := handle(msg)

@@ -111,28 +111,37 @@ func startWSReader(conn *websocket.Conn, key []byte, stopCh <-chan struct{}) <-c
 	return out
 }
 
-func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts P2POptions) (*p2p.Peer, error) {
+// negotiateSender returns the open peer and the channel the signalling reader
+// keeps delivering on: after a successful negotiation that reader stays, so
+// the caller learns when the relay reports that the receiver left.
+func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts P2POptions) (_ *p2p.Peer, _ <-chan wsRead, err error) {
 	timeout := opts.negotiateTimeout()
 	negCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	peer, err := p2p.NewPeerWithSTUN(p2p.RoleOfferer, opts.STUN)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	offer, err := peer.CreateOffer(negCtx)
 	if err != nil {
 		peer.Discard()
-		return nil, err
+		return nil, nil, err
 	}
 	if err := writeSignalMsg(conn, key, NewSDPOfferMessage(offer)); err != nil {
 		peer.Discard()
-		return nil, err
+		return nil, nil, err
 	}
 
+	// On failure the reader is told to stop (it ends after its next frame);
+	// on success it keeps reading for the life of the direct connection.
 	stopCh := make(chan struct{})
-	defer close(stopCh)
+	defer func() {
+		if err != nil {
+			close(stopCh)
+		}
+	}()
 	reads := startWSReader(conn, key, stopCh)
 
 	trickleDone := make(chan struct{})
@@ -171,35 +180,35 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 		case <-openCh:
 			if !peer.IsOpen() {
 				peer.Discard()
-				return nil, fmt.Errorf("datachannel did not open within %s", timeout)
+				return nil, nil, fmt.Errorf("datachannel did not open within %s", timeout)
 			}
 			cancel()
 			<-trickleDone
-			return peer, nil
+			return peer, reads, nil
 		case r, ok := <-reads:
 			if !ok {
 				peer.Discard()
-				return nil, fmt.Errorf("signaling channel closed")
+				return nil, nil, fmt.Errorf("signaling channel closed")
 			}
 			if r.err != nil {
 				peer.Discard()
-				return nil, fmt.Errorf("read signal: %w", r.err)
+				return nil, nil, fmt.Errorf("read signal: %w", r.err)
 			}
 			switch r.msg.Type {
 			case MsgTypeSDPAnswer:
 				if err := peer.SetRemoteAnswer(negCtx, string(r.msg.Payload)); err != nil {
 					peer.Discard()
-					return nil, fmt.Errorf("set remote answer: %w", err)
+					return nil, nil, fmt.Errorf("set remote answer: %w", err)
 				}
 			case MsgTypeICECandidate:
 				_ = peer.AddICECandidate(r.msg.Payload)
 			case MsgTypeP2PFail:
 				peer.Discard()
-				return nil, fmt.Errorf("peer reported p2p failure: %s", Printable(string(r.msg.Payload)))
+				return nil, nil, fmt.Errorf("peer reported p2p failure: %s", Printable(string(r.msg.Payload)))
 			}
 		case <-negCtx.Done():
 			peer.Discard()
-			return nil, negCtx.Err()
+			return nil, nil, negCtx.Err()
 		}
 	}
 }
@@ -270,8 +279,9 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 		if dcOpen && p2pReady {
 			cancel()
 			<-trickleDone
-			stopReader()
-			return peer, nil, nil, nil
+			// The reader stays: its channel is returned so the caller
+			// learns when the relay reports that the sender left.
+			return peer, tailReader(reads), stopReader, nil
 		}
 		select {
 		case <-openCh:
@@ -301,6 +311,44 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 			return nil, tailReader(reads), stopReader, ErrPeerP2PFail
 		}
 	}
+}
+
+// peerLeftGrace is how long a side that was told the other left keeps
+// waiting for data that is still on its way over the direct connection.
+// A variable so tests can shorten it.
+var peerLeftGrace = 3 * time.Second
+
+// ErrSenderLeft and ErrReceiverLeft report that the relay saw the other side
+// leave and the direct connection then went quiet.
+var (
+	ErrSenderLeft   = errors.New("the sender disconnected before the transfer finished")
+	ErrReceiverLeft = errors.New("the receiver disconnected before the transfer finished")
+)
+
+// isPeerDisconnected reports whether err is the relay's close of a room
+// whose other client left.
+func isPeerDisconnected(err error) bool {
+	var closeErr *websocket.CloseError
+	return errors.As(err, &closeErr) && closeErr.Code == websocket.CloseNormalClosure && closeErr.Text == "peer disconnected"
+}
+
+// watchPeerLeft drains the signalling reader while the direct connection
+// carries the transfer, and calls onLeft once if the relay reports that the
+// other client left the room. That is a hint, not proof: a v5.1.0 sender
+// closes its websocket while data is still buffered on the way. Any other
+// end of the socket (the relay went away) is ignored, so a transfer on the
+// direct connection survives a relay restart.
+func watchPeerLeft(read msgReader, onLeft func()) {
+	go func() {
+		for {
+			if _, err := read(); err != nil {
+				if isPeerDisconnected(err) {
+					onLeft()
+				}
+				return
+			}
+		}
+	}()
 }
 
 func tailReader(reads <-chan wsRead) msgReader {
