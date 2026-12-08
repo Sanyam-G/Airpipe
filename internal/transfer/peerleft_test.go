@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -39,6 +40,30 @@ func startRealRelay(t *testing.T) (wsURL string, srv *httptest.Server) {
 
 const leftToken = "0123456789abcdef0123456789abcdef"
 
+// waitInRoom returns once the relay has the first client in the room. A dial
+// returns when the relay answered the upgrade, which is before the relay
+// placed the client: a peer that joins in between sends its join message to
+// an empty room, and the first client waits for a message that was dropped.
+func waitInRoom(t *testing.T, wsURL string) {
+	t.Helper()
+	status := "http" + strings.TrimPrefix(wsURL, "ws") + "/room/" + leftToken
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := http.Get(status)
+		if err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if strings.Contains(string(body), `"waiting":true`) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay did not report a client waiting in the room within 10 s (last error: %v)", err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 // handSender plays the sending side by hand: it joins the room, waits for the
 // receiver, opens the direct connection and returns it with the socket.
 type handSender struct {
@@ -57,6 +82,7 @@ func dialHandSender(t *testing.T, wsURL string, key []byte) *handSender {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	waitInRoom(t, wsURL)
 	return &handSender{t: t, conn: conn, key: key}
 }
 
@@ -220,6 +246,7 @@ type handReceiver struct {
 
 func dialHandReceiver(t *testing.T, wsURL string, key []byte) *handReceiver {
 	t.Helper()
+	waitInRoom(t, wsURL) // the sender
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL+"/ws/"+leftToken, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +256,9 @@ func dialHandReceiver(t *testing.T, wsURL string, key []byte) *handReceiver {
 		t.Fatal(err)
 	}
 	var offer transfer.Message
+	// A sender that never answers fails this test here, not the whole
+	// package at its time limit.
+	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	for {
 		msg, err := transfer.ReadSignalMsgForTest(conn, key)
 		if err != nil {
@@ -239,6 +269,7 @@ func dialHandReceiver(t *testing.T, wsURL string, key []byte) *handReceiver {
 			break
 		}
 	}
+	conn.SetReadDeadline(time.Time{})
 	peer, _, _, err := transfer.NegotiateReceiverForTest(context.Background(), conn, key, string(offer.Payload), transfer.P2POptions{STUN: []string{}})
 	if err != nil {
 		t.Fatalf("negotiate: %v", err)
@@ -428,6 +459,7 @@ func TestSenderReportsSuccessWhenTheReceiverFinishesAndCloses(t *testing.T) {
 		if err := s.ConnectLive(); err != nil {
 			t.Fatal(err)
 		}
+		waitInRoom(t, wsURL)
 		result := startReceiver(t, wsURL, key, dest)
 		if err := s.WaitForPeer(10 * time.Second); err != nil {
 			t.Fatal(err)
