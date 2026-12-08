@@ -12,7 +12,7 @@ const usageText = `Usage
   {b}airpipe send{/} [flags] <file or folder>...
   {b}airpipe download{/} [flags] [WORD WORD WORD WORD NN] [dir]
   {b}airpipe receive{/} [flags] [dir]
-  {b}airpipe update{/}
+  {b}airpipe update{/} [flags]
   {b}airpipe version{/}
   {b}airpipe help{/} [command]
 `
@@ -166,10 +166,19 @@ Examples
   airpipe receive ~/Downloads
 `,
 
-	"update": `{b}airpipe update{/}
+	"update": `{b}airpipe update{/} [flags]
 
 Downloads the latest release for this system, checks it against the
-checksum GitHub records for it, and replaces this binary.
+checksum GitHub records for it, and replaces this binary in one step. It
+prints the installed version, the new one and the link to the release notes.
+
+Nothing is changed when this binary is already the latest release or is
+newer than it, or when it was installed with Homebrew (update it with
+brew upgrade airpipe).
+
+Flags
+  --check          Print whether a newer release exists and change nothing
+  --force          Install the latest release even when this binary is newer
 
 ` + globalFlagsText,
 

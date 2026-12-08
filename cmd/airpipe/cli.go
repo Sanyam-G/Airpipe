@@ -55,6 +55,10 @@ type cli struct {
 	releaseAPI string
 	// execPath returns the path of the running binary, for update.
 	execPath func() (string, error)
+	// version is what this binary reports as its version.
+	version string
+	// sudo runs a shell script as root, for update (tests replace it).
+	sudo func(script string, args ...string) error
 
 	verbose bool
 	// quiet leaves only results on stdout and errors on stderr.
@@ -83,6 +87,7 @@ func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) 
 		relay:      defaultRelay,
 		releaseAPI: latestReleaseAPI,
 		execPath:   os.Executable,
+		version:    installedVersion(),
 	}
 	dumb := env("TERM") == "dumb"
 	c.outTTY = isTerminal(stdout) && !dumb
@@ -98,6 +103,7 @@ func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) 
 			return 80
 		}
 	}
+	c.sudo = c.runSudo
 	if v := strings.TrimSpace(env("AIRPIPE_RELAY")); v != "" {
 		c.relay = v
 	}
@@ -230,7 +236,7 @@ func (c *cli) dispatch(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printVersion() {
-	fmt.Fprintf(c.out, "airpipe %s (%s/%s)\n", buildVersion, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(c.out, "airpipe %s (%s/%s)\n", c.version, runtime.GOOS, runtime.GOARCH)
 }
 
 // relayURL checks the relay address before anything is sent to it.

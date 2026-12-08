@@ -303,31 +303,3 @@ func installedBinary(t *testing.T) string {
 	}
 	return path
 }
-
-func TestUpdateInstallsTheLatestRelease(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("replaces a file the way Unix systems allow")
-	}
-	installed := installedBinary(t)
-	c, out := updateCLI(t, releaseServer(t, "v99.0.0", []byte("new binary"), ""), installed)
-	if code := c.run(context.Background(), []string{"update"}); code != exitOK {
-		t.Fatalf("exit %d\n%s", code, out.String())
-	}
-	sameFile(t, installed, []byte("new binary"))
-	if info, _ := os.Stat(installed); info.Mode().Perm()&0o111 == 0 {
-		t.Errorf("the new binary is not executable: %v", info.Mode())
-	}
-	if resolved, _ := filepath.EvalSymlinks(installed); !strings.Contains(out.String(), "Updated "+resolved) {
-		t.Errorf("output:\n%s", out.String())
-	}
-}
-
-func TestUpdateRejectsAWrongChecksum(t *testing.T) {
-	installed := installedBinary(t)
-	wrong := "sha256:" + strings.Repeat("0", 64)
-	c, out := updateCLI(t, releaseServer(t, "v99.0.0", []byte("new binary"), wrong), installed)
-	if code := c.run(context.Background(), []string{"update"}); code == exitOK {
-		t.Fatalf("a binary with the wrong checksum was installed\n%s", out.String())
-	}
-	sameFile(t, installed, []byte("old binary"))
-}

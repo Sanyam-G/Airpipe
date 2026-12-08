@@ -4,7 +4,7 @@ Usage
   airpipe send [flags] <file or folder>...
   airpipe download [flags] [WORD WORD WORD WORD NN] [dir]
   airpipe receive [flags] [dir]
-  airpipe update
+  airpipe update [flags]
   airpipe version
   airpipe help [command]
 
