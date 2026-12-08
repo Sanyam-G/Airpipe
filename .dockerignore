@@ -1,4 +1,10 @@
+# Not needed to build the relay image, and large or local.
 .git
 .github
 build
 docs
+# Binaries built in the working tree.
+/relay
+/airpipe
+airpipe-*
+*.exe

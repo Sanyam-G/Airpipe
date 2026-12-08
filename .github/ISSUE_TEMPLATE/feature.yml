@@ -1,0 +1,21 @@
+name: Feature request
+description: Something AirPipe should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: The command, flag, page or behaviour you have in mind. A change to the encryption, the passphrase or what the relay can see is a protocol change and breaks older clients; say so if yours is one.
+  - type: input
+    id: version
+    attributes:
+      label: airpipe version
+      description: The output of `airpipe version`, and of `curl <relay>/health` when you run your own relay.

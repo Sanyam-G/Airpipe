@@ -6,6 +6,86 @@ Send a file to any device by sharing a passphrase. It streams straight from one 
 
 **Try it:** [airpipe.sanyamgarg.com](https://airpipe.sanyamgarg.com)
 
+## Install
+
+```bash
+# Linux and macOS: downloads the latest release, checks it against the
+# release's SHA256SUMS, installs to /usr/local/bin (or ~/.local/bin)
+curl -fsSL https://airpipe.sanyamgarg.com/install.sh | sh
+
+# into another directory
+curl -fsSL https://airpipe.sanyamgarg.com/install.sh | sh -s -- -p ~/bin
+
+# Homebrew
+brew install sanyam-g/airpipe/airpipe
+
+# with Go
+go install github.com/Sanyam-G/Airpipe/v5/cmd/airpipe@latest
+```
+
+```powershell
+# Windows (PowerShell); use arm64 in place of amd64 on an ARM machine
+irm https://github.com/Sanyam-G/Airpipe/releases/latest/download/airpipe-windows-amd64.exe -OutFile airpipe.exe
+```
+
+Releases exist for Linux, macOS and Windows on amd64 and arm64, each with a `SHA256SUMS` file and a build provenance attestation ([how to verify](docs/release-process.md#verifying-a-download)). `airpipe update` replaces the binary with the latest release (`airpipe update --check` only looks); with Homebrew, use `brew upgrade airpipe`.
+
+v5 changed how a passphrase becomes a key, so v5 can't exchange files with v4 or older, and a v5 relay turns older clients away with a message to update. Update both ends.
+
+## Commands
+
+```bash
+airpipe send report.pdf              # asks: direct or mailbox; prints a passphrase and a QR code
+airpipe send -d file1.txt photos/    # direct: several files one after another, a folder as one zip
+airpipe send -m notes.txt            # mailbox: the relay keeps the encrypted file for the receiver
+airpipe download DUSK PINE ECHO GUST 42
+airpipe download dusk-pine-echo-gust-42 -o ~/Downloads
+airpipe receive ./incoming           # wait for someone to send to you; prints a passphrase and a QR code
+airpipe update                       # replace this binary with the latest release
+```
+
+`airpipe help <command>` describes each command in full.
+
+| Flag | On | What it does |
+|---|---|---|
+| `-d`, `--direct` | `send` | Deliver directly, device to device. The same as `--mode p2p`. |
+| `-m`, `--mailbox` | `send` | Store the encrypted files on the relay for a receiver who is not online yet. The same as `--mode mailbox`. |
+| `--mode p2p\|mailbox` | `send` | The long form of the two above. Without any of them `send` asks on a terminal and uses mailbox in a script. |
+| `--stay-open` | `send`, `download`, `receive` | Keep the connection after a batch and send or wait for more. Both sides need it. |
+| `--no-p2p` | `send`, `download`, `receive` | Skip the direct connection and pass the encrypted data through the relay. Use it on networks where the direct attempt only costs time. |
+| `-o`, `--out <dir>` | `download`, `receive` | Save into this directory. |
+| `--no-qr` | `send`, `receive` | Do not draw the QR code. |
+| `--link` | `send`, `receive` | Also print the link the QR code holds. |
+| `--check` | `update` | Print whether a newer release exists and change nothing. |
+| `--force` | `update` | Install the latest release even when this binary is newer. |
+| `--relay <url>` | every command | Use this relay. |
+| `--quiet` | every command | Print only results (stdout) and errors (stderr). |
+| `--verbose` | every command | After a failure, also print the underlying error. |
+
+| Variable | What it does |
+|---|---|
+| `AIRPIPE_RELAY` | Relay address, the same as `--relay`. |
+| `AIRPIPE_MODE` | `p2p` or `mailbox`: how `send` delivers, the same as `--mode`. |
+| `AIRPIPE_NO_P2P=1` | The same as `--no-p2p` on every command. |
+| `AIRPIPE_PASSPHRASE` | The passphrase for `download`, in place of typing it. |
+| `AIRPIPE_STUN` | Comma-separated STUN servers (`host:port`) for the direct connection, or `none` for local network addresses only. |
+| `NO_COLOR` | Any value switches colours off. |
+
+When output is not a terminal (a pipe, a file), airpipe prints plain lines: status on stderr, results on stdout. Scripts can tell failures apart by the exit status:
+
+| Status | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Any failure not listed below. |
+| 2 | Wrong flags or arguments, or a path that does not exist. |
+| 3 | No transfer for the passphrase: it expired, was mistyped, or nobody joined in time. |
+| 4 | The relay is unreachable, refused the request or speaks another protocol version. |
+| 5 | Larger than the relay stores, or the relay is full. |
+| 6 | The other side disconnected before the transfer finished. |
+| 130 | Interrupted with Ctrl+C. |
+
+**What the direct path shows.** To find a route, each side asks the STUN servers (`stun.l.google.com`, `stun1.l.google.com`, `stun.cloudflare.com`, or the ones in `AIRPIPE_STUN`) for its public address, and the two sides exchange their public and local network addresses, encrypted with the transfer key, through the relay. The other side of a direct transfer therefore learns your addresses, and the STUN hosts see a request from you. `--no-p2p` avoids both: the encrypted data then goes through the relay, which sees your address as any server does.
+
 ## How it works
 
 The sender picks a file and gets a passphrase like `DUSK PINE ECHO GUST 42`. The receiver enters it on the website, in the terminal (`airpipe download DUSK PINE ECHO GUST 42`), or by scanning the QR. The file then transfers directly between the two devices, encrypted the whole way.
@@ -20,13 +100,17 @@ AirPipe gets around this the way peer-to-peer normally does. Both devices open a
 
 If the NATs are too strict to punch through, the transfer falls back to the relay, which forwards the encrypted bytes. They stay encrypted with the key derived from the passphrase.
 
+## Browser to browser
+
+Open [`/live`](https://airpipe.sanyamgarg.com/live) for a passphrase + QR, no install on either side. The receiver enters it at the homepage and the file transfers between the two browsers.
+
 ## Self-host
 
 ```bash
 docker run -p 8080:8080 ghcr.io/sanyam-g/airpipe-relay
 ```
 
-One Go binary, ~15 MB image, bundling the web UI and install script. Or clone and `docker compose up -d` (ships an opt-in Watchtower auto-updater).
+One Go binary bundling the web pages, fonts and install script. Or clone and `docker compose up -d` (ships an opt-in Watchtower auto-updater). Every image is also tagged `:sha-<commit>` and releases as `:vX.Y.Z`, so a deployment can be pinned or [rolled back](docs/release-process.md#rolling-the-relay-back).
 
 Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.example` (or `--relay` per call). Tunables, all optional:
 
@@ -34,6 +118,7 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 |---|---|---|
 | `PORT` | `8080` | |
 | `AIRPIPE_LISTEN` | every interface on `PORT` | Full listen address, e.g. `127.0.0.1:8080` behind a reverse proxy on the same host. |
+| `AIRPIPE_LOG_FORMAT` | `json` | `text` prints readable lines instead of JSON. |
 | `AIRPIPE_ALLOWED_ORIGINS` | same-origin | Extra origins if pages serve from another domain. `*` = any. |
 | `AIRPIPE_RATE_LIMIT_PER_MIN` | `60` | |
 | `AIRPIPE_MAX_UPLOAD_MB` | `500` | Mailbox size cap. |
@@ -51,30 +136,46 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 
 `/health` (JSON) always reports the relay's limits, which the web UI reads, and its protocol version, which the CLI checks before each transfer. Uptime, active-file counts, and Prometheus `/metrics` stay private unless you set `AIRPIPE_PUBLIC_STATS`.
 
-## CLI
+### Behind a reverse proxy
 
-```bash
-curl -fsSL https://airpipe.sanyamgarg.com/install.sh | sh
-brew install sanyam-g/airpipe/airpipe
-go install github.com/Sanyam-G/Airpipe/v5/cmd/airpipe@latest
+The relay speaks plain HTTP and expects a proxy or tunnel in front for TLS. Three things have to pass through: websocket upgrades on `/ws/`, upload bodies up to `AIRPIPE_MAX_UPLOAD_MB` on `/upload`, and connections that stay open for as long as a transfer runs.
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name relay.example.com;
+    # ssl_certificate ...; ssl_certificate_key ...;
+
+    client_max_body_size 600m;          # above AIRPIPE_MAX_UPLOAD_MB plus encryption overhead
+    proxy_request_buffering off;        # hand uploads to the relay as they arrive
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;       # websocket
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;                  # the relay compares Origin with Host
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 1h;                        # a waiting sender or a long transfer
+        proxy_send_timeout 1h;
+    }
+}
 ```
 
-Linux, macOS, Windows (amd64 + arm64). Self-update with `airpipe update`, or `brew upgrade airpipe` if you installed with Homebrew.
-
-v5 changed how a passphrase becomes a key, so v5 can't exchange files with v4 or older, and a v5 relay turns older clients away with a message to update. Update both ends.
-
-```bash
-airpipe send report.pdf              # prompts: direct (P2P) or mailbox
-airpipe send file1.txt photos/       # multiple files / folders auto-zip
-airpipe download DUSK PINE ECHO GUST 42
-airpipe receive ./downloads          # wait for someone to send to you; prints a QR
+```
+# Caddy does the websocket upgrade and the headers by default
+relay.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
 ```
 
-`--no-p2p` on `send`, `download` or `receive` (or `AIRPIPE_NO_P2P=1`) skips the direct connection and sends through the relay, still end-to-end encrypted; use it on networks where the direct attempt only costs time. `AIRPIPE_STUN` replaces the built-in STUN servers with a comma-separated `host:port` list, or `none` for local network addresses only.
+Then tell the relay about the proxy:
 
-## Browser to browser
-
-Open [`/live`](https://airpipe.sanyamgarg.com/live) for a passphrase + QR, no install on either side. The receiver enters it at the homepage and the file transfers between the two browsers.
+- `AIRPIPE_LISTEN=127.0.0.1:8080` so only the proxy reaches it.
+- `AIRPIPE_CLIENT_IP_HEADER=X-Real-IP` (the header your proxy sets, `Cf-Connecting-Ip` behind Cloudflare). Without it every visitor shares one rate limit, because every request comes from the proxy's address.
+- `AIRPIPE_PUBLIC_URL=https://relay.example.com` so the install script and the sitemap carry the public address.
+- `AIRPIPE_ALLOWED_ORIGINS` only when the pages are served from a different origin than the relay. A websocket that fails with 403 means the `Host` header the relay sees differs from the page's origin: pass `Host` through, or list the origin here.
 
 ## Encryption
 

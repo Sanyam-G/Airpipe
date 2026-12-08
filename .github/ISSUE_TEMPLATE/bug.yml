@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran or clicked, what you expected, and what you got. Paste the output; with --verbose it includes the underlying error.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: airpipe version
+      description: The output of `airpipe version` on each side that runs the CLI.
+      placeholder: airpipe v5.1.0 (darwin/arm64)
+    validations:
+      required: true
+  - type: input
+    id: relay
+    attributes:
+      label: Relay
+      description: The relay's address and the output of `curl <relay>/health` (the default relay is https://airpipe.sanyamgarg.com).
+      placeholder: '{"status":"ok","version":"v5.1.0","protocol_version":4,...}'
+    validations:
+      required: true
+  - type: dropdown
+    id: path
+    attributes:
+      label: Which path
+      options:
+        - CLI to CLI
+        - CLI to browser
+        - Browser to CLI
+        - Browser to browser
+        - Install or update
+        - Self-hosted relay
+    validations:
+      required: true
+  - type: textarea
+    id: network
+    attributes:
+      label: Network and systems
+      description: Operating systems and browsers on both sides, and anything unusual about the network (VPN, corporate proxy, reverse proxy in front of the relay).

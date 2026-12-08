@@ -1,0 +1,53 @@
+name: Demo recording
+
+# Renders docs/demo.tape with vhs and keeps the GIF and a PNG frame as
+# artifacts. Started by hand; it commits nothing. Download the artifact and
+# add web/assets/demo.gif to the repository to use it in the README.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.x"
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: Build airpipe and the relay
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -ldflags "-X main.buildVersion=$(git describe --tags --always)" -o "$RUNNER_TEMP/bin/airpipe" ./cmd/airpipe
+          go build -o "$RUNNER_TEMP/bin/relay" ./cmd/relay
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: Start a relay on 127.0.0.1:8080
+        run: |
+          AIRPIPE_LISTEN=127.0.0.1:8080 AIRPIPE_LOG_FORMAT=text relay > "$RUNNER_TEMP/relay.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 1
+          done
+          echo "the relay did not start"
+          cat "$RUNNER_TEMP/relay.log"
+          exit 1
+      - name: Render the tape
+        uses: charmbracelet/vhs-action@0aaf74bab0f8f2acdeb31659800925cce8923073 # v3.0.0
+        with:
+          path: docs/demo.tape
+      - name: Keep the recording
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo
+          path: |
+            web/assets/demo.gif
+            web/assets/demo.png
+          if-no-files-found: error
