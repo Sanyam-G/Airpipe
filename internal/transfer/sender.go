@@ -25,6 +25,7 @@ const (
 
 type Sender struct {
 	P2POptions
+	session
 
 	relayURL  string
 	token     string
@@ -32,6 +33,8 @@ type Sender struct {
 	conn      *websocket.Conn
 	peer      *p2p.Peer
 	transport senderTransport
+	// stopPeerWatch withdraws the close-on-cancel of the current peer.
+	stopPeerWatch func() bool
 }
 
 func NewSender(relayURL, token string, key []byte) *Sender {
@@ -52,11 +55,12 @@ func (s *Sender) Transport() string {
 
 func (s *Sender) Connect() error {
 	url := fmt.Sprintf("%s/ws/%s", s.relayURL, s.token)
-	conn, _, err := relayDialer.Dial(url, nil)
+	conn, _, err := relayDialer.DialContext(s.context(), url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
 	}
 	s.conn = conn
+	s.closeWith(func() { conn.Close() })
 
 	encryptedVersion, err := crypto.Encrypt(EncodeMessage(NewVersionMessage()), s.key)
 	if err != nil {
@@ -71,11 +75,12 @@ func (s *Sender) Connect() error {
 // open the room and sit quiet, receiver shows up later
 func (s *Sender) ConnectLive() error {
 	url := fmt.Sprintf("%s/ws/%s", s.relayURL, s.token)
-	conn, _, err := relayDialer.Dial(url, nil)
+	conn, _, err := relayDialer.DialContext(s.context(), url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
 	}
 	s.conn = conn
+	s.closeWith(func() { conn.Close() })
 	return nil
 }
 
@@ -172,6 +177,7 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 				return nil, fmt.Errorf("signal p2p ready: %w", sigErr)
 			}
 			s.peer = peer
+			s.stopPeerWatch = s.closeWith(peer.Discard)
 			s.transport = senderTransportP2P
 			return s.peer.Send, nil
 		}
@@ -189,7 +195,7 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 	if len(paths) == 0 {
 		return fmt.Errorf("no files to send")
 	}
-	ctx := context.Background()
+	ctx := s.context()
 
 	sendWire, err := s.negotiateOrReuse(ctx)
 	if err != nil {
@@ -234,6 +240,10 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 
 // CloseTransport shuts down negotiated P2P for this Sender; WS relay mode stays on the socket until Close().
 func (s *Sender) CloseTransport() {
+	if s.stopPeerWatch != nil {
+		s.stopPeerWatch()
+		s.stopPeerWatch = nil
+	}
 	if s.peer != nil {
 		s.peer.WaitDrain(10 * time.Second)
 		s.peer.Close()

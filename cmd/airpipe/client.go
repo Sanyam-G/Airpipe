@@ -83,9 +83,13 @@ func plural(n int, unit string) string {
 // checkRelay stops early when the relay speaks another protocol version, and
 // returns the limits the relay reports.
 // Mismatched versions derive different rooms, so the transfer would otherwise just wait.
-func checkRelay(relay string) (relayInfo, error) {
+func checkRelay(ctx context.Context, relay string) (relayInfo, error) {
 	var h relayInfo
-	resp, err := quickHTTP.Get(toHTTP(relay) + "/health")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, toHTTP(relay)+"/health", nil)
+	if err != nil {
+		return h, fmt.Errorf("relay address %q: %w", relay, err)
+	}
+	resp, err := quickHTTP.Do(req)
 	if err != nil {
 		return h, fmt.Errorf("relay unreachable: %w", err)
 	}

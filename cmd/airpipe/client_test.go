@@ -27,7 +27,7 @@ func TestCheckRelayReturnsLimits(t *testing.T) {
 		fmt.Fprint(w, `{"version":"vX","protocol_version":4,"max_upload_bytes":1048576,"expiry_seconds":3600,"added_later":true}`)
 	}))
 	defer srv.Close()
-	info, err := checkRelay(srv.URL)
+	info, err := checkRelay(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -10,12 +11,12 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
+func cmdReceive(ctx context.Context, relay, destDir string, stayOpen, noP2P bool) error {
 	p2pOpts, err := p2pOptions(noP2P)
 	if err != nil {
 		return err
 	}
-	info, err := checkRelay(relay)
+	info, err := checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
@@ -42,6 +43,7 @@ func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
 	fmt.Printf("\n  %s%s%s\n\n  %sWaiting for sender (up to %s)...%s\n\n", colorBrand, url, colorReset, colorDim, durationText(wait), colorReset)
 
 	receiver := transfer.NewReceiver(wsRelay, token, key)
+	receiver.SetContext(ctx)
 	receiver.P2POptions = p2pOpts
 	receiver.WaitTimeout = wait
 	if err := receiver.Connect(); err != nil {

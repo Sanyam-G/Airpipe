@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -19,7 +18,7 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdSend(relay string, args []string) error {
+func cmdSend(ctx context.Context, relay string, args []string) error {
 	sendFS := flag.NewFlagSet("send", flag.ContinueOnError)
 	mode := sendFS.String("mode", "", "p2p | mailbox (default: prompt)")
 	stayOpen := sendFS.Bool("stay-open", false, "after each p2p batch, prompt for more files (requires receiver --stay-open)")
@@ -54,11 +53,11 @@ func cmdSend(relay string, args []string) error {
 	derived := make(chan passphrase.Secrets, 1)
 	go func() { derived <- passphrase.Derive(phrase) }()
 
-	info, err := checkRelay(relay)
+	info, err := checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
-	resolvedMode, err := resolveMode(*mode, info)
+	resolvedMode, err := resolveMode(ctx, *mode, info)
 	if err != nil {
 		return err
 	}
@@ -108,7 +107,7 @@ func cmdSend(relay string, args []string) error {
 	} else if needsZip {
 		banner("send")
 		fmt.Printf("  Zipping %d items...", len(files))
-		zipPath, err := archive.ZipPaths(files)
+		zipPath, err := archive.ZipPathsContext(ctx, files)
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
 		}
@@ -143,15 +142,15 @@ func cmdSend(relay string, args []string) error {
 	switch resolvedMode {
 	case "p2p":
 		if p2pNative != nil {
-			return sendP2P(wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
+			return sendP2P(ctx, wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 		}
-		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
+		return sendP2P(ctx, wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 	case "mailbox":
 		paths := files
 		if !mailboxMultiNative {
 			paths = []string{uploadPath}
 		}
-		return sendMailbox(context.Background(), httpRelay, paths, mailboxItems, mailboxMultiNative, phrase, derivedToken, derivedKey, info)
+		return sendMailbox(ctx, httpRelay, paths, mailboxItems, mailboxMultiNative, phrase, derivedToken, derivedKey, info)
 	}
 	return fmt.Errorf("invalid mode: %s", resolvedMode)
 }
@@ -167,7 +166,7 @@ func archiveName(paths []string) string {
 	return fmt.Sprintf("airpipe-%d-items.zip", len(paths))
 }
 
-func resolveMode(flagVal string, info relayInfo) (string, error) {
+func resolveMode(ctx context.Context, flagVal string, info relayInfo) (string, error) {
 	if flagVal == "p2p" || flagVal == "mailbox" {
 		return flagVal, nil
 	}
@@ -182,7 +181,7 @@ func resolveMode(flagVal string, info relayInfo) (string, error) {
 	fmt.Printf("    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", colorBrand, colorReset)
 	fmt.Printf("    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", colorBrand, colorReset, info.expiryText(), fmtLimit(info.uploadLimit()))
 	fmt.Printf("  Choose %s[1]%s: ", colorBrand, colorReset)
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, _ := readLine(ctx)
 	fmt.Println()
 	switch strings.TrimSpace(line) {
 	case "", "1":
@@ -247,7 +246,7 @@ func readExactly(path string, dst []byte) error {
 	return nil
 }
 
-func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
+func sendP2P(ctx context.Context, wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
 	if len(paths) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
@@ -255,6 +254,7 @@ func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken str
 	fmt.Printf("  %sWaiting for receiver to join (up to %s)...%s\n\n", colorDim, durationText(wait), colorReset)
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)
+	sender.SetContext(ctx)
 	sender.P2POptions = p2pOpts
 	if err := sender.ConnectLive(); err != nil {
 		return fmt.Errorf("connect to relay: %w", err)
@@ -305,7 +305,7 @@ func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken str
 		if !stayOpen {
 			break
 		}
-		next, err := readNextSendPaths()
+		next, err := readNextSendPaths(ctx)
 		if err != nil {
 			return err
 		}
@@ -331,9 +331,9 @@ func printSentBatchSummary(paths []string) {
 	}
 }
 
-func readNextSendPaths() ([]string, error) {
+func readNextSendPaths(ctx context.Context) ([]string, error) {
 	fmt.Fprintf(os.Stderr, "\n  %sMore files? Enter paths (space-separated), or press Enter to finish:%s ", colorDim, colorReset)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := readLine(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -42,6 +42,30 @@ func (o P2POptions) negotiateTimeout() time.Duration {
 
 var ErrPeerP2PFail = errors.New("peer p2p fail")
 
+// session carries the context a Sender or Receiver ends with. When it is
+// cancelled the relay socket and any direct connection are closed, so every
+// read and write blocked on them returns and the deferred cleanup (partial
+// files, temp files) runs.
+type session struct {
+	ctx context.Context
+}
+
+// SetContext sets the context that ends the session. Call it before Connect.
+func (s *session) SetContext(ctx context.Context) { s.ctx = ctx }
+
+func (s *session) context() context.Context {
+	if s.ctx == nil {
+		return context.Background()
+	}
+	return s.ctx
+}
+
+// closeWith runs closeFn when the session context is cancelled. The returned
+// function withdraws that.
+func (s *session) closeWith(closeFn func()) (stop func() bool) {
+	return context.AfterFunc(s.context(), closeFn)
+}
+
 func writeSignalMsg(conn *websocket.Conn, key []byte, msg Message) error {
 	encrypted, err := crypto.Encrypt(EncodeMessage(msg), key)
 	if err != nil {

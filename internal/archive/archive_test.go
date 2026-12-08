@@ -2,6 +2,8 @@ package archive
 
 import (
 	"archive/zip"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,4 +142,28 @@ func TestZipSkipsSymlinksInsideDirectory(t *testing.T) {
 	if names["bundle/leak.txt"] {
 		t.Fatal("symlink leak.txt should have been skipped but was archived")
 	}
+}
+
+func TestZipPathsContextStopsAndRemovesTheTempFile(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	src := filepath.Join(t.TempDir(), "folder")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "a.bin"), make([]byte, 1<<20), 0o644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ZipPathsContext(ctx, []string{src}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled zip: %v", err)
+	}
+	left, _ := os.ReadDir(tmp)
+	if len(left) != 0 {
+		t.Fatalf("temp file left behind: %v", left[0].Name())
+	}
+	// Not cancelled: the zip is written.
+	path, err := ZipPathsContext(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(path)
 }

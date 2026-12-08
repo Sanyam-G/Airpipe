@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -38,29 +39,33 @@ func main() {
 		os.Exit(1)
 	}
 
-	var err error
+	var run func(ctx context.Context) error
 	switch args[0] {
 	case "send":
 		if len(args) < 2 {
 			fmt.Println("Usage: airpipe send [--stay-open] [--no-p2p] [--mode p2p|mailbox] <file> [file2...]")
 			os.Exit(1)
 		}
-		err = cmdSend(*relay, args[1:])
+		run = func(ctx context.Context) error { return cmdSend(ctx, *relay, args[1:]) }
 	case "receive":
 		stayOpen, noP2P, rest := parseReceiveFlags(args[1:])
 		dir := "."
 		if len(rest) >= 1 {
 			dir = rest[0]
 		}
-		err = cmdReceive(*relay, dir, stayOpen, noP2P)
+		run = func(ctx context.Context) error { return cmdReceive(ctx, *relay, dir, stayOpen, noP2P) }
 	case "download":
 		if len(args) < 2 {
 			fmt.Println("Usage: airpipe download [--stay-open] [--no-p2p] <WORD WORD WORD WORD NN> [dir]")
 			os.Exit(1)
 		}
-		err = cmdDownload(*relay, args[1:])
+		run = func(ctx context.Context) error { return cmdDownload(ctx, *relay, args[1:]) }
 	case "update":
-		err = cmdUpdate()
+		// update replaces the binary; it keeps the default signal handling.
+		if err := cmdUpdate(); err != nil {
+			exitWithError(err)
+		}
+		return
 	case "help", "--help", "-h":
 		printHelp()
 		return
@@ -70,11 +75,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err != nil {
-		// Errors can quote the other side or the relay; show control bytes escaped.
-		fmt.Fprintf(os.Stderr, "\n  %s✗ Error: %s%s\n\n", colorRed, transfer.EscapeControls(err.Error()), colorReset)
-		os.Exit(1)
+	interrupted, err := runInterruptible(run)
+	if interrupted {
+		printInterrupted()
+		os.Exit(exitInterrupted)
 	}
+	if err != nil {
+		exitWithError(err)
+	}
+}
+
+func exitWithError(err error) {
+	// Errors can quote the other side or the relay; show control bytes escaped.
+	fmt.Fprintf(os.Stderr, "\n  %s✗ Error: %s%s\n\n", colorRed, transfer.EscapeControls(err.Error()), colorReset)
+	os.Exit(1)
 }
 
 // parseReceiveFlags pulls the flags shared by receive and download out of args.

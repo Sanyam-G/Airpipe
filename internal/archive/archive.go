@@ -2,6 +2,7 @@ package archive
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,12 @@ import (
 // path. Symlinks are skipped rather than followed: zipping a symlink to
 // /etc/passwd would otherwise include the target file's contents.
 func ZipPaths(paths []string) (string, error) {
+	return ZipPathsContext(context.Background(), paths)
+}
+
+// ZipPathsContext is ZipPaths that stops, and removes the temporary file,
+// when ctx is cancelled.
+func ZipPathsContext(ctx context.Context, paths []string) (string, error) {
 	tmp, err := os.CreateTemp("", "airpipe-*.zip")
 	if err != nil {
 		return "", err
@@ -41,6 +48,9 @@ func ZipPaths(paths []string) (string, error) {
 				if walkErr != nil {
 					return walkErr
 				}
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
 				fi, infoErr := d.Info()
 				if infoErr != nil {
 					return infoErr
@@ -58,10 +68,10 @@ func ZipPaths(paths []string) (string, error) {
 				if relErr != nil {
 					return relErr
 				}
-				return addToZip(zw, fpath, rel)
+				return addToZip(ctx, zw, fpath, rel)
 			})
 		} else if info.Mode().IsRegular() {
-			err = addToZip(zw, p, filepath.Base(p))
+			err = addToZip(ctx, zw, p, filepath.Base(p))
 		} else {
 			err = fmt.Errorf("refusing to archive non-regular file %q", p)
 			return "", err
@@ -79,7 +89,20 @@ func ZipPaths(paths []string) (string, error) {
 	return tmp.Name(), nil
 }
 
-func addToZip(zw *zip.Writer, srcPath, name string) error {
+// ctxReader fails once its context is cancelled, so a long copy stops.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+func addToZip(ctx context.Context, zw *zip.Writer, srcPath, name string) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
@@ -91,6 +114,6 @@ func addToZip(zw *zip.Writer, srcPath, name string) error {
 		return err
 	}
 
-	_, err = io.Copy(w, src)
+	_, err = io.Copy(w, ctxReader{ctx: ctx, r: src})
 	return err
 }

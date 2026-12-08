@@ -13,7 +13,7 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdDownload(relay string, args []string) error {
+func cmdDownload(ctx context.Context, relay string, args []string) error {
 	stayOpen, noP2P, args := parseReceiveFlags(args)
 	p2pOpts, err := p2pOptions(noP2P)
 	if err != nil {
@@ -35,7 +35,7 @@ func cmdDownload(relay string, args []string) error {
 	phrase := strings.Join(phraseArgs, " ")
 	derived := make(chan passphrase.Secrets, 1)
 	go func() { derived <- passphrase.Derive(phrase) }()
-	info, err := checkRelay(relay)
+	info, err := checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,11 @@ func cmdDownload(relay string, args []string) error {
 	fmt.Print("  Looking up...")
 
 	httpRelay := toHTTP(relay)
-	resp, err := quickHTTP.Head(httpRelay + "/raw/" + derivedToken)
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, httpRelay+"/raw/"+derivedToken, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := quickHTTP.Do(headReq)
 	if err != nil {
 		return fmt.Errorf("relay unreachable: %w", err)
 	}
@@ -64,6 +68,7 @@ func cmdDownload(relay string, args []string) error {
 		fmt.Printf("\r  %sNo mailbox transfer; opening direct connection...%s\n\n", colorDim, colorReset)
 		wsRelay := toWS(relay)
 		receiver := transfer.NewReceiver(wsRelay, derivedToken, derivedKey[:])
+		receiver.SetContext(ctx)
 		receiver.P2POptions = p2pOpts
 		if err := receiver.ConnectLive(); err != nil {
 			return fmt.Errorf("no transfer found for that passphrase. Either the link expired, the sender gave up, or the passphrase is wrong")
@@ -107,7 +112,7 @@ func cmdDownload(relay string, args []string) error {
 
 	// pull the ciphertext blob
 	fmt.Print("\r  Fetching...   ")
-	ciphertext, err := fetchMailbox(context.Background(), httpRelay, derivedToken, info)
+	ciphertext, err := fetchMailbox(ctx, httpRelay, derivedToken, info)
 	if err != nil {
 		fmt.Println()
 		return err

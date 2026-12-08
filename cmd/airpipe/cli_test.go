@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -96,7 +97,7 @@ func TestCheckRelay(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"version":"vX","protocol_version":%d}`, c.proto)
 		}))
-		_, err := checkRelay(srv.URL)
+		_, err := checkRelay(context.Background(), srv.URL)
 		srv.Close()
 		if (err == nil) != c.ok {
 			t.Errorf("protocol %d: err = %v, want ok=%v", c.proto, err, c.ok)

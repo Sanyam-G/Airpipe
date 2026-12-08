@@ -1,7 +1,6 @@
 package transfer
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +43,7 @@ func waitEnded(err error) bool {
 
 type Receiver struct {
 	P2POptions
+	session
 
 	// WaitTimeout is how long Connect waits for the sender; zero means
 	// DefaultReceiveWait.
@@ -62,11 +62,12 @@ func NewReceiver(relayURL, token string, key []byte) *Receiver {
 // open the room and ping that we're here
 func (r *Receiver) ConnectLive() error {
 	url := fmt.Sprintf("%s/ws/%s", r.relayURL, r.token)
-	conn, _, err := relayDialer.Dial(url, nil)
+	conn, _, err := relayDialer.DialContext(r.context(), url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
 	}
 	r.conn = conn
+	r.closeWith(func() { conn.Close() })
 	if err := writeSignalMsg(r.conn, r.key, NewPeerJoinMessage()); err != nil {
 		return fmt.Errorf("failed to announce peer-join: %w", err)
 	}
@@ -75,11 +76,12 @@ func (r *Receiver) ConnectLive() error {
 
 func (r *Receiver) Connect() error {
 	url := fmt.Sprintf("%s/ws/%s", r.relayURL, r.token)
-	conn, _, err := relayDialer.Dial(url, nil)
+	conn, _, err := relayDialer.DialContext(r.context(), url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
 	}
 	r.conn = conn
+	r.closeWith(func() { conn.Close() })
 
 	wait := r.WaitTimeout
 	if wait <= 0 {
@@ -358,7 +360,7 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 			}
 			return skipSignalling(r.wsReader()), cleanup, nil, nil
 		}
-		peer, tail, stop, nerr := negotiateReceiver(context.Background(), r.conn, r.key, string(first.Payload), r.P2POptions)
+		peer, tail, stop, nerr := negotiateReceiver(r.context(), r.conn, r.key, string(first.Payload), r.P2POptions)
 		if nerr != nil {
 			if errors.Is(nerr, ErrPeerP2PFail) {
 				cleanup.NegotiationStop = stop
@@ -366,7 +368,11 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 			}
 			return nil, cleanup, nil, fmt.Errorf("p2p negotiation: %w", nerr)
 		}
-		cleanup.PeerClose = func() { peer.Close() }
+		stopWatch := r.closeWith(peer.Discard)
+		cleanup.PeerClose = func() {
+			stopWatch()
+			peer.Close()
+		}
 		return r.peerReader(peer), cleanup, nil, nil
 
 	case MsgTypeP2PFail:
@@ -425,6 +431,8 @@ func (r *Receiver) peerReader(peer *p2p.Peer) msgReader {
 				return Message{}, err
 			}
 			return DecodeMessage(plaintext)
+		case <-r.context().Done():
+			return Message{}, r.context().Err()
 		case <-time.After(5 * time.Minute):
 			return Message{}, fmt.Errorf("p2p read timeout")
 		}
