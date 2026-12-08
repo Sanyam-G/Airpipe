@@ -104,6 +104,10 @@
 const CHUNK=64*1024;
 const NEGOTIATE_TIMEOUT_MS=15000;
 
+// showError writes phase, so it is declared before the first check that
+// can call it.
+let phase='connecting';
+
 const token=location.pathname.split('/').pop();
 const keyHash=location.hash.slice(1);
 if(!token||!keyHash){showError('Invalid link');throw''}
@@ -140,7 +144,6 @@ function awaitMsg(type,timeoutMs){
 }
 
 let pc=null,dc=null;
-let phase='connecting';
 let transportReady=false;
 let usingP2PMedia=false;
 
