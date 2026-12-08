@@ -387,10 +387,14 @@ func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn f
 		return wireError{fmt.Errorf("send metadata: %w", err)}
 	}
 
+	// Exactly the declared size goes out: a receiver refuses a file that
+	// does not match it. A file that grows while it is sent is sent as it
+	// was when it was opened; one that shrinks is an error below.
+	src := io.LimitReader(file, fileSize)
 	buf := make([]byte, ChunkSize)
 	var bytesSent int64
 	for {
-		n, readErr := file.Read(buf)
+		n, readErr := src.Read(buf)
 		if n > 0 {
 			if err := s.writeEncrypted(sendWire, NewChunkMessage(buf[:n])); err != nil {
 				return wireError{fmt.Errorf("send chunk: %w", err)}
@@ -406,6 +410,9 @@ func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn f
 		if readErr != nil {
 			return fmt.Errorf("read file: %w", readErr)
 		}
+	}
+	if bytesSent != fileSize {
+		return fmt.Errorf("%s changed while it was being sent: it had %d bytes when sending began and only %d could be read", filename, fileSize, bytesSent)
 	}
 
 	if err := s.writeEncrypted(sendWire, NewCompleteMessage()); err != nil {
