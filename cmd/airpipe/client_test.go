@@ -27,7 +27,7 @@ func TestCheckRelayReturnsLimits(t *testing.T) {
 		fmt.Fprint(w, `{"version":"vX","protocol_version":4,"max_upload_bytes":1048576,"expiry_seconds":3600,"added_later":true}`)
 	}))
 	defer srv.Close()
-	info, err := checkRelay(context.Background(), srv.URL)
+	info, err := testCLI(nil).checkRelay(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestCheckMailboxFits(t *testing.T) {
 		t.Fatalf("499 MiB under a 500 MiB cap: %v", err)
 	}
 	err := checkMailboxFits("f500m.bin", one("f500m.bin", 500*mib), false, 500*mib, relay500)
-	const want = "f500m.bin is 500.0 MB; this relay stores up to 500 MB per transfer. Use direct mode (--mode p2p), which has no size limit"
+	const want = "f500m.bin is 500.0 MB; this relay stores up to 500 MB per transfer. Use direct mode (-d), which has no size limit."
 	if err == nil || err.Error() != want {
 		t.Fatalf("500 MiB under a 500 MiB cap:\n got %v\nwant %s", err, want)
 	}
@@ -95,8 +95,8 @@ func TestUploadRefusalSentences(t *testing.T) {
 		{409, "token conflict", "already holds a transfer"},
 		{502, "", "could not store the upload (HTTP 502: Bad Gateway)"},
 		{500, "storage failed", "could not store the upload (HTTP 500: storage failed)"},
-		{418, "", "upload failed (HTTP 418): I'm a teapot"},
-		{400, "bad\x1b[31m thing", "upload failed (HTTP 400): bad"},
+		{418, "", "refused the upload (HTTP 418: I'm a teapot)"},
+		{400, "bad\x1b[31m thing", "refused the upload (HTTP 400: bad"},
 	}
 	for _, c := range cases {
 		got := uploadRefusal(c.status, c.body, relay500).Error()
@@ -133,7 +133,7 @@ func TestUploadEncryptedSendsTheFormTheRelayReads(t *testing.T) {
 		fmt.Fprintf(w, `{"token":%q,"filename":"encrypted.bin"}`, token)
 	}))
 	defer srv.Close()
-	got, err := uploadEncrypted(context.Background(), srv.URL, ciphertext, token, relay500)
+	got, err := testCLI(nil).uploadEncrypted(context.Background(), srv.URL, ciphertext, token, relay500)
 	if err != nil || got != token {
 		t.Fatalf("upload: %q %v", got, err)
 	}
@@ -148,7 +148,7 @@ func TestUploadEncryptedReportsTheRelaysAnswer(t *testing.T) {
 		http.Error(w, "relay storage is full, try again in a few minutes", http.StatusInsufficientStorage)
 	}))
 	defer srv.Close()
-	_, err := uploadEncrypted(context.Background(), srv.URL, make([]byte, 8<<20), "", relay500)
+	_, err := testCLI(nil).uploadEncrypted(context.Background(), srv.URL, make([]byte, 8<<20), "", relay500)
 	if err == nil || !strings.Contains(err.Error(), "storage is full") {
 		t.Fatalf("got %v", err)
 	}
@@ -160,8 +160,8 @@ func TestUploadEncryptedWhenTheRelayGoesAway(t *testing.T) {
 		conn.Close()
 	}))
 	defer srv.Close()
-	_, err := uploadEncrypted(context.Background(), srv.URL, make([]byte, 8<<20), "", relay500)
-	if err == nil || !strings.Contains(err.Error(), "the relay closed the upload") || strings.Contains(err.Error(), "closed pipe") {
+	_, err := testCLI(nil).uploadEncrypted(context.Background(), srv.URL, make([]byte, 8<<20), "", relay500)
+	if err == nil || !strings.Contains(err.Error(), "The relay closed the upload") || strings.Contains(err.Error(), "closed pipe") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -183,7 +183,7 @@ func TestUploadStalledRelayIsReported(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 	start := time.Now()
-	_, err := uploadEncrypted(context.Background(), srv.URL, make([]byte, 64<<20), "", relay500)
+	_, err := testCLI(nil).uploadEncrypted(context.Background(), srv.URL, make([]byte, 64<<20), "", relay500)
 	if !errors.Is(err, errRelayStalled) {
 		t.Fatalf("got %v", err)
 	}
@@ -315,7 +315,7 @@ func TestSendMailboxUploadsWhatDownloadReads(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := sendMailbox(context.Background(), srv.URL, paths, items, true, "DUSK PINE ECHO GUST 42", token, key, relay500); err != nil {
+	if err := testCLI(nil).sendMailbox(context.Background(), srv.URL, paths, items, true, "DUSK PINE ECHO GUST 42", token, key, relay500); err != nil {
 		t.Fatal(err)
 	}
 	ciphertext, err := fetchMailbox(context.Background(), srv.URL, token, relay500)

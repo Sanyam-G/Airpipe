@@ -13,9 +13,20 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdDownload(ctx context.Context, relay string, args []string) error {
-	stayOpen, noP2P, args := parseReceiveFlags(args)
-	p2pOpts, err := p2pOptions(noP2P)
+func (c *cli) cmdDownload(ctx context.Context, args []string) error {
+	flags, parse := c.receiveFlagSet("download")
+	args, err := parse(args)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return usagef("download", "give the passphrase, for example: airpipe download DUSK PINE ECHO GUST 42")
+	}
+	relay, err := c.relayURL()
+	if err != nil {
+		return err
+	}
+	p2pOpts, err := c.p2pOptions(flags.noP2P)
 	if err != nil {
 		return err
 	}
@@ -35,7 +46,7 @@ func cmdDownload(ctx context.Context, relay string, args []string) error {
 	phrase := strings.Join(phraseArgs, " ")
 	derived := make(chan passphrase.Secrets, 1)
 	go func() { derived <- passphrase.Derive(phrase) }()
-	info, err := checkRelay(ctx, relay)
+	info, err := c.checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
@@ -43,14 +54,15 @@ func cmdDownload(ctx context.Context, relay string, args []string) error {
 	derivedToken := secrets.Token
 	derivedKey := secrets.Key
 
-	banner("download")
-	fmt.Printf("  Passphrase: %s%s%s\n", colorBrand, passphrase.Normalize(phrase), colorReset)
-	fmt.Printf("  Destination: %s%s%s\n", colorBold, destDir, colorReset)
-	if stayOpen {
-		fmt.Printf("  %sStay-open:%s will wait for more batches if the sender uses a live session.\n", colorDim, colorReset)
+	o := c.o
+	c.banner("download")
+	fmt.Fprintf(c.out, "  Passphrase: %s%s%s\n", o.brand, passphrase.Normalize(phrase), o.reset)
+	fmt.Fprintf(c.out, "  Destination: %s%s%s\n", o.bold, destDir, o.reset)
+	if flags.stayOpen {
+		fmt.Fprintf(c.out, "  %sStay-open:%s will wait for more batches if the sender uses a live session.\n", o.dim, o.reset)
 	}
-	fmt.Println()
-	fmt.Print("  Looking up...")
+	fmt.Fprintln(c.out)
+	fmt.Fprint(c.out, "  Looking up...")
 
 	httpRelay := toHTTP(relay)
 	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, httpRelay+"/raw/"+derivedToken, nil)
@@ -59,78 +71,53 @@ func cmdDownload(ctx context.Context, relay string, args []string) error {
 	}
 	resp, err := quickHTTP.Do(headReq)
 	if err != nil {
-		return fmt.Errorf("relay unreachable: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return unreachable(relay, err)
 	}
 	resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		// nothing in the mailbox, try the P2P room
-		fmt.Printf("\r  %sNo mailbox transfer; opening direct connection...%s\n\n", colorDim, colorReset)
-		wsRelay := toWS(relay)
-		receiver := transfer.NewReceiver(wsRelay, derivedToken, derivedKey[:])
+		fmt.Fprintf(c.out, "\r  %sNo mailbox transfer; opening direct connection...%s\n\n", o.dim, o.reset)
+		receiver := transfer.NewReceiver(toWS(relay), derivedToken, derivedKey[:])
 		receiver.SetContext(ctx)
 		receiver.P2POptions = p2pOpts
 		if err := receiver.ConnectLive(); err != nil {
-			return fmt.Errorf("no transfer found for that passphrase. Either the link expired, the sender gave up, or the passphrase is wrong")
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return notFound(info, err)
 		}
 		defer receiver.Close()
-
-		if stayOpen {
-			err := receiver.ReceiveBatches(destDir, func(batchIdx int, paths []string) error {
-				if batchIdx > 0 {
-					fmt.Printf("\n  %s--- batch %d ---%s\n", colorDim, batchIdx+1, colorReset)
-				}
-				for _, savedPath := range paths {
-					fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savedPath, colorReset)
-				}
-				return nil
-			}, func(_ int, received, total int64) {
-				progress(received, total)
-			})
-			if err != nil {
-				return fmt.Errorf("p2p receive: %w", err)
-			}
-			fmt.Println()
-			return nil
-		}
-
-		savedPaths, err := receiver.ReceiveFiles(destDir, func(_ int, received, total int64) {
-			progress(received, total)
-		})
-		if err != nil {
-			return fmt.Errorf("p2p receive: %w", err)
-		}
-		for _, savedPath := range savedPaths {
-			fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savedPath, colorReset)
-		}
-		fmt.Println()
-		return nil
+		return c.receiveInto(receiver, destDir, flags.stayOpen)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("server error: %d", resp.StatusCode)
+		return failf(exitRelay, nil, "The relay answered HTTP %d to the lookup. Try again in a minute.", resp.StatusCode)
 	}
 
 	// pull the ciphertext blob
-	fmt.Print("\r  Fetching...   ")
+	fmt.Fprint(c.out, "\r  Fetching...   ")
 	ciphertext, err := fetchMailbox(ctx, httpRelay, derivedToken, info)
 	if err != nil {
-		fmt.Println()
+		fmt.Fprintln(c.out)
 		return err
 	}
-	fmt.Printf("\r  Fetched %s✓%s  %s(%s)%s\n", colorGreen, colorReset, colorDim, fmtBytes(int64(len(ciphertext))), colorReset)
+	fmt.Fprintf(c.out, "\r  Fetched %s✓%s  %s(%s)%s\n", o.green, o.reset, o.dim, fmtBytes(int64(len(ciphertext))), o.reset)
 
-	fmt.Print("  Decrypting...")
+	fmt.Fprint(c.out, "  Decrypting...")
 	plaintext, err := crypto.Decrypt(ciphertext, derivedKey[:])
 	if err != nil {
-		return fmt.Errorf("decryption failed (wrong passphrase?): %w", err)
+		return failf(exitError, err, "The transfer did not decrypt: what the relay holds is damaged or was changed. Ask the sender to send again.")
 	}
 	ciphertext = nil // let the collector take it back before the files are written
-	fmt.Printf("\r  Decrypted %s✓%s\n", colorGreen, colorReset)
+	fmt.Fprintf(c.out, "\r  Decrypted %s✓%s\n", o.green, o.reset)
 
 	// Entries are slices of plaintext, written out without another copy.
 	entries, err := mailbox.DecodeView(plaintext)
 	if err != nil {
-		return fmt.Errorf("invalid mailbox payload: %w", err)
+		return failf(exitError, err, "The transfer decrypted but is not in a layout this version reads. Update with: airpipe update.")
 	}
 	for _, ent := range entries {
 		safe, err := transfer.SafeFilename(ent.Name)
@@ -141,8 +128,13 @@ func cmdDownload(ctx context.Context, relay string, args []string) error {
 		if err != nil {
 			return fmt.Errorf("save failed: %w", err)
 		}
-		fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savePath, colorReset)
+		fmt.Fprintf(c.out, "\n  %s✓ Saved: %s%s\n", o.green, savePath, o.reset)
 	}
-	fmt.Println()
+	fmt.Fprintln(c.out)
 	return nil
+}
+
+// notFound is the error for a passphrase that leads to no transfer.
+func notFound(info relayInfo, cause error) error {
+	return failf(exitNotFound, cause, "No transfer found for that passphrase. It may have expired (stored files last %s), the sender may have closed, or a word is mistyped.", info.expiryText())
 }

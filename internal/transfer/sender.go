@@ -51,6 +51,14 @@ type wireError struct{ error }
 
 func (e wireError) Unwrap() error { return e.error }
 
+// IsConnectionError reports whether err came from writing to the other side
+// (the relay socket or the direct connection), as opposed to reading the
+// file being sent.
+func IsConnectionError(err error) bool {
+	var wire wireError
+	return errors.As(err, &wire)
+}
+
 func isClosed(peer *p2p.Peer) bool {
 	select {
 	case <-peer.Closed():

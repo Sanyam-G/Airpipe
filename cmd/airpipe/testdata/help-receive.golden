@@ -1,0 +1,20 @@
+airpipe receive [flags] [dir]
+
+Shows a passphrase and a QR code, then waits for someone to send to this
+machine. The sender opens the link, or types the passphrase on the relay's
+web page. Files are saved in dir (default: the current directory).
+
+Flags
+  --stay-open   Keep waiting for more batches after the first (Ctrl+C to stop)
+  --no-p2p      Skip the device-to-device connection and receive through the
+                relay (or set AIRPIPE_NO_P2P=1)
+
+Flags for every command
+  --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
+                  or the value of AIRPIPE_RELAY)
+  --verbose       After a failure, also print the underlying error
+  -h, --help      Show help for the command
+
+Examples
+  airpipe receive
+  airpipe receive ~/Downloads

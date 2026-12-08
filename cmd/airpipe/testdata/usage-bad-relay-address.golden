@@ -1,0 +1,2 @@
+airpipe: the relay address "relay.example" must start with https:// or http://
+Run airpipe --help for details.

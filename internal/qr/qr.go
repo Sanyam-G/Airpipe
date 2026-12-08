@@ -2,16 +2,18 @@ package qr
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/skip2/go-qrcode"
 )
 
-func GenerateTerminal(content string) error {
+// GenerateTerminal writes content as a QR code made of half-block characters.
+func GenerateTerminal(w io.Writer, content string) error {
 	qr, err := qrcode.New(content, qrcode.Medium)
 	if err != nil {
 		return err
 	}
-	fmt.Println()
-	fmt.Println(qr.ToSmallString(false))
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, qr.ToSmallString(false))
 	return nil
 }

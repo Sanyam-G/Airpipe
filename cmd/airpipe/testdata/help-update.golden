@@ -1,0 +1,10 @@
+airpipe update
+
+Downloads the latest release for this system, checks it against the
+checksum GitHub records for it, and replaces this binary.
+
+Flags for every command
+  --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
+                  or the value of AIRPIPE_RELAY)
+  --verbose       After a failure, also print the underlying error
+  -h, --help      Show help for the command

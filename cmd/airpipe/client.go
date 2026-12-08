@@ -52,7 +52,7 @@ func durationText(d time.Duration) string {
 
 // nobodyJoined is the error shown when the wait limit passes.
 func nobodyJoined(wait time.Duration) error {
-	return fmt.Errorf("Nobody joined within %s.", durationText(wait))
+	return failf(exitNotFound, nil, "Nobody joined within %s.", durationText(wait))
 }
 
 // uploadLimit is the largest request body the relay stores. Relays that do
@@ -83,25 +83,29 @@ func plural(n int, unit string) string {
 // checkRelay stops early when the relay speaks another protocol version, and
 // returns the limits the relay reports.
 // Mismatched versions derive different rooms, so the transfer would otherwise just wait.
-func checkRelay(ctx context.Context, relay string) (relayInfo, error) {
+func (c *cli) checkRelay(ctx context.Context, relay string) (relayInfo, error) {
 	var h relayInfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, toHTTP(relay)+"/health", nil)
 	if err != nil {
-		return h, fmt.Errorf("relay address %q: %w", relay, err)
+		return h, usagef("", "the relay address %q is not a valid URL", transfer.Printable(relay))
 	}
 	resp, err := quickHTTP.Do(req)
 	if err != nil {
-		return h, fmt.Errorf("relay unreachable: %w", err)
+		if ctx.Err() != nil {
+			return h, ctx.Err()
+		}
+		return h, unreachable(relay, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h) != nil {
-		return h, fmt.Errorf("relay at %s did not answer /health (HTTP %d)", relay, resp.StatusCode)
+		return h, failf(exitRelay, nil, "%s answered, but not as an AirPipe relay (HTTP %d on /health). Check the address given with --relay.", relay, resp.StatusCode)
 	}
+	version := transfer.Printable(h.Version)
 	switch want := int(transfer.ProtocolVersion); {
 	case h.ProtocolVersion < want:
-		return h, fmt.Errorf("relay at %s runs an older AirPipe (%s, protocol %d); this CLI needs a v5 relay", relay, h.Version, h.ProtocolVersion)
+		return h, failf(exitRelay, nil, "The relay at %s runs an older AirPipe (%s, protocol %d) and this CLI needs protocol %d. Use a relay that was updated, or ask its operator to update it.", relay, version, h.ProtocolVersion, want)
 	case h.ProtocolVersion > want:
-		return h, fmt.Errorf("relay at %s runs a newer AirPipe (%s). Update with: airpipe update (or brew upgrade airpipe)", relay, h.Version)
+		return h, failf(exitRelay, nil, "The relay at %s runs a newer AirPipe (%s). Update this CLI with: airpipe update (or brew upgrade airpipe).", relay, version)
 	}
 	return h, nil
 }
@@ -211,7 +215,7 @@ func uploadBody(ciphertext []byte, clientToken string, wd *watchdog, onRead func
 	return body, mw.FormDataContentType(), total, nil
 }
 
-func uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, clientToken string, info relayInfo) (string, error) {
+func (c *cli) uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, clientToken string, info relayInfo) (string, error) {
 	ctx, wd := newWatchdog(ctx, stallTimeout)
 	defer wd.stop()
 
@@ -219,7 +223,7 @@ func uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, cli
 	var written int64
 	body, contentType, length, err := uploadBody(ciphertext, clientToken, wd, func(n int) {
 		written += int64(n)
-		progress(written, total)
+		c.progress(written, total)
 	})
 	if err != nil {
 		return "", err
@@ -233,7 +237,7 @@ func uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, cli
 
 	resp, err := relayHTTP.Do(req)
 	if err != nil {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(c.errw)
 		if cause := context.Cause(ctx); cause != nil && errors.Is(cause, errRelayStalled) {
 			return "", cause
 		}
@@ -245,12 +249,12 @@ func uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, cli
 			return "", fmt.Errorf("%w (no answer after the upload)", errRelayStalled)
 		}
 		// No response arrived, so the relay's reason is unknown.
-		return "", fmt.Errorf("the relay closed the upload (%v)", unwrapURLError(err))
+		return "", failf(exitRelay, err, "The relay closed the upload (%v). Try again, or use direct mode (-d).", unwrapURLError(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(c.errw)
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", uploadRefusal(resp.StatusCode, strings.TrimSpace(string(text)), info)
 	}
@@ -259,35 +263,35 @@ func uploadEncrypted(ctx context.Context, baseURL string, ciphertext []byte, cli
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || result.Token == "" {
-		return "", fmt.Errorf("the relay accepted the upload but sent no token")
+		return "", failf(exitRelay, err, "The relay accepted the upload but sent no token. Try again.")
 	}
 
-	fmt.Printf("\r  %s✓ Uploaded%s                                      \n\n", colorGreen, colorReset)
+	fmt.Fprintf(c.out, "\r  %s✓ Uploaded%s                                      \n\n", c.o.green, c.o.reset)
 	return result.Token, nil
 }
 
 // uploadRefusal turns the relay's answer into one plain sentence.
 func uploadRefusal(status int, text string, info relayInfo) error {
-	const direct = "Use direct mode (--mode p2p), which has no size limit"
+	const direct = "Use direct mode (-d), which has no size limit."
 	switch {
 	case status == http.StatusRequestEntityTooLarge, strings.Contains(text, "request body too large"):
-		return fmt.Errorf("this relay stores up to %s per transfer and the upload is larger. %s", fmtLimit(info.mailboxLimit()), direct)
+		return failf(exitTooLarge, nil, "This relay stores up to %s per transfer and the upload is larger. %s", fmtLimit(info.mailboxLimit()), direct)
 	case status == http.StatusInsufficientStorage:
-		return fmt.Errorf("the relay's storage is full right now. Try again in a few minutes, or use direct mode (--mode p2p)")
+		return failf(exitTooLarge, nil, "The relay's storage is full right now. Try again in a few minutes, or use direct mode (-d).")
 	case status == http.StatusTooManyRequests:
-		return fmt.Errorf("the relay is rate limiting this address. Wait a minute and try again")
+		return failf(exitRelay, nil, "The relay is rate limiting this address. Wait a minute and try again.")
 	case status == http.StatusRequestTimeout:
-		return fmt.Errorf("the relay ended the upload because it was too slow. %s", direct)
+		return failf(exitRelay, nil, "The relay ended the upload because it was too slow. %s", direct)
 	case status == http.StatusConflict:
-		return fmt.Errorf("the relay already holds a transfer for this passphrase. Run send again for a new one")
+		return failf(exitError, nil, "The relay already holds a transfer for this passphrase. Run send again for a new one.")
 	}
 	if text == "" {
 		text = http.StatusText(status)
 	}
 	if status >= 500 {
-		return fmt.Errorf("the relay could not store the upload (HTTP %d: %s). Try again in a few minutes", status, transfer.Printable(text))
+		return failf(exitRelay, nil, "The relay could not store the upload (HTTP %d: %s). Try again in a few minutes.", status, transfer.Printable(text))
 	}
-	return fmt.Errorf("upload failed (HTTP %d): %s", status, transfer.Printable(text))
+	return failf(exitError, nil, "The relay refused the upload (HTTP %d: %s).", status, transfer.Printable(text))
 }
 
 func unwrapURLError(err error) error {
@@ -337,7 +341,7 @@ func checkMailboxFits(what string, items []mailbox.File, bundle bool, sourceByte
 	if strings.HasPrefix(what, "these ") {
 		verb = "are"
 	}
-	return fmt.Errorf("%s %s %s; this relay stores up to %s per transfer. Use direct mode (--mode p2p), which has no size limit",
+	return failf(exitTooLarge, nil, "%s %s %s; this relay stores up to %s per transfer. Use direct mode (-d), which has no size limit.",
 		what, verb, fmtBytes(sourceBytes), fmtLimit(info.mailboxLimit()))
 }
 
@@ -351,7 +355,10 @@ func fetchMailbox(ctx context.Context, baseURL, token string, info relayInfo) ([
 		if cause := context.Cause(ctx); cause != nil && errors.Is(cause, errRelayStalled) {
 			return cause
 		}
-		return fmt.Errorf("download failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return failf(exitRelay, err, "The download from the relay stopped before it finished (%v). Run the download again.", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/raw/"+token, nil)
@@ -364,14 +371,14 @@ func fetchMailbox(ctx context.Context, baseURL, token string, info relayInfo) ([
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("the transfer is no longer on the relay (it expired)")
+		return nil, failf(exitNotFound, nil, "The transfer is no longer on the relay: it expired between the lookup and the download. Ask the sender to send again.")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server error: %d", resp.StatusCode)
+		return nil, failf(exitRelay, nil, "The relay answered HTTP %d instead of the transfer. Try again in a minute.", resp.StatusCode)
 	}
 
 	limit := info.uploadLimit()
-	tooBig := fmt.Errorf("the relay sent more than its own limit of %s per transfer; stopped downloading", fmtLimit(limit))
+	tooBig := failf(exitTooLarge, nil, "The relay sent more than its own limit of %s per transfer; stopped downloading.", fmtLimit(limit))
 	body := &watchedReader{r: resp.Body, w: wd}
 
 	if resp.ContentLength > limit {

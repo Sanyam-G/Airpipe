@@ -11,12 +11,42 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdReceive(ctx context.Context, relay, destDir string, stayOpen, noP2P bool) error {
-	p2pOpts, err := p2pOptions(noP2P)
+// receiveFlags are the flags receive and download share.
+type receiveFlags struct {
+	stayOpen bool
+	noP2P    bool
+}
+
+func (c *cli) receiveFlagSet(name string) (*receiveFlags, func(args []string) ([]string, error)) {
+	fs := c.flagSet(name)
+	var f receiveFlags
+	fs.BoolVar(&f.stayOpen, "stay-open", false, "")
+	fs.BoolVar(&f.noP2P, "no-p2p", false, "")
+	return &f, func(args []string) ([]string, error) { return c.parse(fs, args) }
+}
+
+func (c *cli) cmdReceive(ctx context.Context, args []string) error {
+	flags, parse := c.receiveFlagSet("receive")
+	rest, err := parse(args)
 	if err != nil {
 		return err
 	}
-	info, err := checkRelay(ctx, relay)
+	if len(rest) > 1 {
+		return usagef("receive", "receive takes one directory, got %d arguments", len(rest))
+	}
+	destDir := "."
+	if len(rest) == 1 {
+		destDir = rest[0]
+	}
+	relay, err := c.relayURL()
+	if err != nil {
+		return err
+	}
+	p2pOpts, err := c.p2pOptions(flags.noP2P)
+	if err != nil {
+		return err
+	}
+	info, err := c.checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
@@ -30,17 +60,16 @@ func cmdReceive(ctx context.Context, relay, destDir string, stayOpen, noP2P bool
 	httpRelay := toHTTP(relay)
 	url := fmt.Sprintf("%s/u/%s#%s", httpRelay, token, crypto.KeyToBase64(key))
 
-	banner("receive")
-	fmt.Printf("  Destination: %s%s%s\n\n", colorBold, destDir, colorReset)
-	if stayOpen {
-		fmt.Printf("  %sStay-open:%s waiting for multiple batches on this link (Ctrl+C to stop).\n\n", colorDim, colorReset)
+	o := c.o
+	c.banner("receive")
+	fmt.Fprintf(c.out, "  Destination: %s%s%s\n\n", o.bold, destDir, o.reset)
+	if flags.stayOpen {
+		fmt.Fprintf(c.out, "  %sStay-open:%s waiting for multiple batches on this link (Ctrl+C to stop).\n\n", o.dim, o.reset)
 	}
-	fmt.Printf("  %s%s╔══════════════════════════════════════════╗%s\n", colorBold, colorBrand, colorReset)
-	fmt.Printf("  %s%s║  %-40s║%s\n", colorBold, colorBrand, phrase, colorReset)
-	fmt.Printf("  %s%s╚══════════════════════════════════════════╝%s\n\n", colorBold, colorBrand, colorReset)
-	fmt.Printf("  Tell the sender: type this at %s%s%s\n\n", colorBold, httpRelay, colorReset)
-	qr.GenerateTerminal(url)
-	fmt.Printf("\n  %s%s%s\n\n  %sWaiting for sender (up to %s)...%s\n\n", colorBrand, url, colorReset, colorDim, durationText(wait), colorReset)
+	c.passphraseBox(phrase)
+	fmt.Fprintf(c.out, "  Tell the sender: type this at %s%s%s\n\n", o.bold, httpRelay, o.reset)
+	qr.GenerateTerminal(c.out, url)
+	fmt.Fprintf(c.out, "\n  %s%s%s\n\n  %sWaiting for sender (up to %s)...%s\n\n", o.brand, url, o.reset, o.dim, durationText(wait), o.reset)
 
 	receiver := transfer.NewReceiver(wsRelay, token, key)
 	receiver.SetContext(ctx)
@@ -53,35 +82,39 @@ func cmdReceive(ctx context.Context, relay, destDir string, stayOpen, noP2P bool
 		return err
 	}
 	defer receiver.Close()
+	return c.receiveInto(receiver, destDir, flags.stayOpen)
+}
+
+// receiveInto saves what a connected receiver is sent and prints each file.
+func (c *cli) receiveInto(receiver *transfer.Receiver, destDir string, stayOpen bool) error {
+	o := c.o
+	saved := func(paths []string) {
+		for _, path := range paths {
+			fmt.Fprintf(c.out, "\n  %s✓ Saved: %s%s\n", o.green, path, o.reset)
+		}
+	}
+	onProgress := func(_ int, received, total int64) { c.progress(received, total) }
 
 	if stayOpen {
 		err := receiver.ReceiveBatches(destDir, func(batchIdx int, paths []string) error {
 			if batchIdx > 0 {
-				fmt.Printf("\n  %s--- batch %d ---%s\n", colorDim, batchIdx+1, colorReset)
+				fmt.Fprintf(c.out, "\n  %s--- batch %d ---%s\n", o.dim, batchIdx+1, o.reset)
 			}
-			for _, savedPath := range paths {
-				fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savedPath, colorReset)
-			}
+			saved(paths)
 			return nil
-		}, func(_ int, received, total int64) {
-			progress(received, total)
-		})
+		}, onProgress)
 		if err != nil {
 			return err
 		}
-		fmt.Println()
+		fmt.Fprintln(c.out)
 		return nil
 	}
 
-	savedPaths, err := receiver.ReceiveFiles(destDir, func(_ int, received, total int64) {
-		progress(received, total)
-	})
+	paths, err := receiver.ReceiveFiles(destDir, onProgress)
 	if err != nil {
 		return err
 	}
-	for _, savedPath := range savedPaths {
-		fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savedPath, colorReset)
-	}
-	fmt.Println()
+	saved(paths)
+	fmt.Fprintln(c.out)
 	return nil
 }

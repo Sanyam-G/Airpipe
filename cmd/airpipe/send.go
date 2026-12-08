@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,19 +18,42 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdSend(ctx context.Context, relay string, args []string) error {
-	sendFS := flag.NewFlagSet("send", flag.ContinueOnError)
-	mode := sendFS.String("mode", "", "p2p | mailbox (default: prompt)")
-	stayOpen := sendFS.Bool("stay-open", false, "after each p2p batch, prompt for more files (requires receiver --stay-open)")
-	noP2P := sendFS.Bool("no-p2p", false, "skip the direct connection and send through the relay (or set AIRPIPE_NO_P2P=1)")
-	if err := sendFS.Parse(args); err != nil {
+const (
+	modeP2P     = "p2p"
+	modeMailbox = "mailbox"
+)
+
+const stayOpenNeedsDirect = "--stay-open works only with a direct send (-d); a mailbox send ends after its upload"
+
+func (c *cli) cmdSend(ctx context.Context, args []string) error {
+	fs := c.flagSet("send")
+	mode := fs.String("mode", "", "")
+	var direct, viaMailbox bool
+	fs.BoolVar(&direct, "direct", false, "")
+	fs.BoolVar(&direct, "d", false, "")
+	fs.BoolVar(&viaMailbox, "mailbox", false, "")
+	fs.BoolVar(&viaMailbox, "m", false, "")
+	stayOpen := fs.Bool("stay-open", false, "")
+	noP2P := fs.Bool("no-p2p", false, "")
+	files, err := c.parse(fs, args)
+	if err != nil {
 		return err
 	}
-	files := sendFS.Args()
 	if len(files) == 0 {
-		return fmt.Errorf("usage: airpipe send [--stay-open] [--no-p2p] [--mode p2p|mailbox] <file> [file2...]")
+		return usagef("send", "name at least one file or folder to send")
 	}
-	p2pOpts, err := p2pOptions(*noP2P)
+	chosen, err := c.chosenMode(*mode, direct, viaMailbox)
+	if err != nil {
+		return err
+	}
+	if *stayOpen && chosen == modeMailbox {
+		return usagef("send", stayOpenNeedsDirect)
+	}
+	relay, err := c.relayURL()
+	if err != nil {
+		return err
+	}
+	p2pOpts, err := c.p2pOptions(*noP2P)
 	if err != nil {
 		return err
 	}
@@ -41,7 +63,7 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 	for i, f := range files {
 		info, err := os.Stat(f)
 		if err != nil {
-			return fmt.Errorf("not found: %s", f)
+			return usagef("send", "no such file or folder: %s", f)
 		}
 		if info.IsDir() {
 			anyDir = true
@@ -54,25 +76,25 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 	derived := make(chan passphrase.Secrets, 1)
 	go func() { derived <- passphrase.Derive(phrase) }()
 
-	info, err := checkRelay(ctx, relay)
+	info, err := c.checkRelay(ctx, relay)
 	if err != nil {
 		return err
 	}
-	resolvedMode, err := resolveMode(ctx, *mode, info)
+	resolvedMode, err := c.resolveMode(ctx, chosen, info)
 	if err != nil {
 		return err
 	}
-	if *stayOpen && resolvedMode != "p2p" {
-		return fmt.Errorf("--stay-open is only supported in p2p mode (--mode p2p)")
+	if *stayOpen && resolvedMode != modeP2P {
+		return usagef("send", stayOpenNeedsDirect)
 	}
 
 	// More loose files than one bundle holds travel as a zip.
-	mailboxMultiNative := resolvedMode == "mailbox" && !anyDir && len(files) > 1 && len(files) <= mailbox.MaxFilesPerSend
+	mailboxMultiNative := resolvedMode == modeMailbox && !anyDir && len(files) > 1 && len(files) <= mailbox.MaxFilesPerSend
 	needsZip := anyDir || (len(files) > 1 && !mailboxMultiNative)
 
 	// Mailbox uploads have a size cap: check it before reading anything.
 	var mailboxItems []mailbox.File
-	if resolvedMode == "mailbox" && !needsZip {
+	if resolvedMode == modeMailbox && !needsZip {
 		var total int64
 		for i, f := range files {
 			mailboxItems = append(mailboxItems, mailbox.File{Name: filepath.Base(f), Size: sizes[i]})
@@ -94,24 +116,25 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 	removeZip := func() {}
 	defer func() { removeZip() }()
 
-	if resolvedMode == "p2p" && !anyDir {
+	o := c.o
+	listFiles := func() {
+		for i, f := range files {
+			fmt.Fprintf(c.out, "  %s%s%s  %s%s%s\n", o.bold, filepath.Base(f), o.reset, o.dim, fmtBytes(sizes[i]), o.reset)
+		}
+	}
+	c.banner("send")
+	switch {
+	case resolvedMode == modeP2P && !anyDir:
 		p2pNative = files
-		banner("send")
-		for i, f := range files {
-			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
-		}
+		listFiles()
 		if len(files) > 1 {
-			fmt.Println()
+			fmt.Fprintln(c.out)
 		}
-	} else if mailboxMultiNative {
-		banner("send")
-		for i, f := range files {
-			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
-		}
-		fmt.Printf("\n  %smailbox%s packing %d files…\n\n", colorDim, colorReset, len(files))
-	} else if needsZip {
-		banner("send")
-		fmt.Printf("  Zipping %d items...", len(files))
+	case mailboxMultiNative:
+		listFiles()
+		fmt.Fprintf(c.out, "\n  %smailbox%s packing %d files…\n\n", o.dim, o.reset, len(files))
+	case needsZip:
+		fmt.Fprintf(c.out, "  Zipping %d items...", len(files))
 		zipPath, err := archive.ZipPathsContext(ctx, files)
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
@@ -124,18 +147,17 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
 		}
-		fmt.Printf("\r  Zipped %d items %s✓%s  %s(%s → %s)%s\n", len(files), colorGreen, colorReset, colorDim, filename, fmtBytes(stat.Size()), colorReset)
-		if resolvedMode == "mailbox" {
+		fmt.Fprintf(c.out, "\r  Zipped %d items %s✓%s  %s(%s → %s)%s\n", len(files), o.green, o.reset, o.dim, filename, fmtBytes(stat.Size()), o.reset)
+		if resolvedMode == modeMailbox {
 			mailboxItems = []mailbox.File{{Name: filename, Size: stat.Size()}}
 			if err := checkMailboxFits(filename, mailboxItems, false, stat.Size(), info); err != nil {
 				return err
 			}
 		}
-	} else {
+	default:
 		uploadPath = files[0]
 		filename = filepath.Base(files[0])
-		banner("send")
-		fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filename, colorReset, colorDim, fmtBytes(sizes[0]), colorReset)
+		fmt.Fprintf(c.out, "  %s%s%s  %s%s%s\n", o.bold, filename, o.reset, o.dim, fmtBytes(sizes[0]), o.reset)
 	}
 
 	secrets := <-derived
@@ -145,21 +167,18 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 	httpRelay := toHTTP(relay)
 	wsRelay := toWS(relay)
 
-	switch resolvedMode {
-	case "p2p":
+	if resolvedMode == modeP2P {
 		items := []transfer.Item{{Path: uploadPath, Name: filename}}
 		if p2pNative != nil {
 			items = transfer.ItemsFromPaths(p2pNative)
 		}
-		return sendP2P(ctx, wsRelay, httpRelay, items, removeZip, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
-	case "mailbox":
-		paths := files
-		if !mailboxMultiNative {
-			paths = []string{uploadPath}
-		}
-		return sendMailbox(ctx, httpRelay, paths, mailboxItems, mailboxMultiNative, phrase, derivedToken, derivedKey, info)
+		return c.sendP2P(ctx, wsRelay, httpRelay, items, removeZip, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 	}
-	return fmt.Errorf("invalid mode: %s", resolvedMode)
+	paths := files
+	if !mailboxMultiNative {
+		paths = []string{uploadPath}
+	}
+	return c.sendMailbox(ctx, httpRelay, paths, mailboxItems, mailboxMultiNative, phrase, derivedToken, derivedKey, info)
 }
 
 // archiveName: a single folder keeps its name, anything else gets an item count.
@@ -170,40 +189,95 @@ func archiveName(paths []string) string {
 	return fmt.Sprintf("airpipe-%d-items.zip", len(paths))
 }
 
-func resolveMode(ctx context.Context, flagVal string, info relayInfo) (string, error) {
-	if flagVal == "p2p" || flagVal == "mailbox" {
-		return flagVal, nil
+// parseMode accepts the names a person might use for the two modes.
+func parseMode(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "p2p", "direct":
+		return modeP2P, true
+	case "mailbox":
+		return modeMailbox, true
 	}
-	if flagVal != "" {
-		return "", fmt.Errorf("invalid --mode %q (use p2p or mailbox)", flagVal)
+	return "", false
+}
+
+// chosenMode is the delivery mode named by the flags or AIRPIPE_MODE, or ""
+// when neither names one. It runs before any network call.
+func (c *cli) chosenMode(modeFlag string, direct, viaMailbox bool) (string, error) {
+	named := 0
+	for _, set := range []bool{modeFlag != "", direct, viaMailbox} {
+		if set {
+			named++
+		}
 	}
-	stat, _ := os.Stdin.Stat()
-	if stat.Mode()&os.ModeCharDevice == 0 {
-		return "mailbox", nil
+	if named > 1 {
+		return "", usagef("send", "use only one of --mode, -d/--direct and -m/--mailbox")
 	}
-	fmt.Printf("\n  Mode?\n")
-	fmt.Printf("    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", colorBrand, colorReset)
-	fmt.Printf("    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", colorBrand, colorReset, info.expiryText(), fmtLimit(info.uploadLimit()))
-	fmt.Printf("  Choose %s[1]%s: ", colorBrand, colorReset)
-	line, _ := readLine(ctx)
-	fmt.Println()
-	switch strings.TrimSpace(line) {
-	case "", "1":
-		return "p2p", nil
-	case "2":
-		return "mailbox", nil
+	switch {
+	case direct:
+		return modeP2P, nil
+	case viaMailbox:
+		return modeMailbox, nil
+	case modeFlag != "":
+		mode, ok := parseMode(modeFlag)
+		if !ok {
+			return "", usagef("send", "--mode is %q; it must be p2p or mailbox", modeFlag)
+		}
+		return mode, nil
 	}
-	return "", fmt.Errorf("invalid choice: %s", line)
+	if v := strings.TrimSpace(c.env("AIRPIPE_MODE")); v != "" {
+		mode, ok := parseMode(v)
+		if !ok {
+			return "", usagef("send", "AIRPIPE_MODE is %q; it must be p2p or mailbox", v)
+		}
+		return mode, nil
+	}
+	return "", nil
+}
+
+// resolveMode asks which mode to use when nothing named one. Without a
+// terminal to ask on, the mode is mailbox: the command can finish without
+// anyone on the other side.
+func (c *cli) resolveMode(ctx context.Context, chosen string, info relayInfo) (string, error) {
+	if chosen != "" {
+		return chosen, nil
+	}
+	if !c.stdinTTY {
+		return modeMailbox, nil
+	}
+	o := c.o
+	fmt.Fprintf(c.out, "\n  Mode?\n")
+	fmt.Fprintf(c.out, "    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", o.brand, o.reset)
+	fmt.Fprintf(c.out, "    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", o.brand, o.reset, info.expiryText(), fmtLimit(info.uploadLimit()))
+	for {
+		fmt.Fprintf(c.out, "  Choose %s[1]%s: ", o.brand, o.reset)
+		line, err := c.readLine(ctx)
+		fmt.Fprintln(c.out)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "", "1", "d", "direct", "p2p":
+			return modeP2P, nil
+		case "2", "m", "mailbox":
+			return modeMailbox, nil
+		}
+		if err != nil {
+			// End of input after something that is not an answer.
+			return "", usagef("send", "no mode chosen; pass -d (direct) or -m (mailbox)")
+		}
+		fmt.Fprintf(c.out, "  Type 1 for direct or 2 for mailbox.\n")
+	}
 }
 
 // sendMailbox encrypts the files and stores them on the relay. Two copies of
 // the data are held: the plaintext layout, read from disk straight into
 // place, and the sealed output.
-func sendMailbox(ctx context.Context, httpRelay string, paths []string, items []mailbox.File, bundle bool, phrase, derivedToken string, derivedKey []byte, info relayInfo) error {
+func (c *cli) sendMailbox(ctx context.Context, httpRelay string, paths []string, items []mailbox.File, bundle bool, phrase, derivedToken string, derivedKey []byte, info relayInfo) error {
 	if len(paths) == 0 || len(paths) != len(items) {
 		return fmt.Errorf("nothing to send")
 	}
-	fmt.Print("  Encrypting...")
+	o := c.o
+	fmt.Fprint(c.out, "  Encrypting...")
 	plaintext, err := mailbox.Pack(items, bundle, func(i int, dst []byte) error {
 		return readExactly(paths[i], dst)
 	})
@@ -216,16 +290,16 @@ func sendMailbox(ctx context.Context, httpRelay string, paths []string, items []
 	}
 	plaintext = nil // let the collector take it back before the upload
 
-	fmt.Printf("\r  Encrypted %s✓%s\n", colorGreen, colorReset)
-	fmt.Print("  Uploading...\n\n")
+	fmt.Fprintf(c.out, "\r  Encrypted %s✓%s\n", o.green, o.reset)
+	fmt.Fprint(c.out, "  Uploading...\n\n")
 
-	token, err := uploadEncrypted(ctx, httpRelay, ciphertext, derivedToken, info)
+	token, err := c.uploadEncrypted(ctx, httpRelay, ciphertext, derivedToken, info)
 	if err != nil {
 		return err
 	}
 
-	displayPassphrase(phrase, httpRelay, token, derivedKey)
-	fmt.Printf("  %sE2E encrypted. Expires in %s.%s\n\n", colorDim, info.expiryText(), colorReset)
+	c.displayPassphrase(phrase, httpRelay, token, derivedKey)
+	fmt.Fprintf(c.out, "  %sE2E encrypted. Expires in %s.%s\n\n", o.dim, info.expiryText(), o.reset)
 	return nil
 }
 
@@ -250,18 +324,19 @@ func readExactly(path string, dst []byte) error {
 	return nil
 }
 
-func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.Item, afterFirstBatch func(), phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
+func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.Item, afterFirstBatch func(), phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
 	if len(items) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
-	displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
-	fmt.Printf("  %sWaiting for receiver to join (up to %s)...%s\n\n", colorDim, durationText(wait), colorReset)
+	o := c.o
+	c.displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
+	fmt.Fprintf(c.out, "  %sWaiting for receiver to join (up to %s)...%s\n\n", o.dim, durationText(wait), o.reset)
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)
 	sender.SetContext(ctx)
 	sender.P2POptions = p2pOpts
 	if err := sender.ConnectLive(); err != nil {
-		return fmt.Errorf("connect to relay: %w", err)
+		return unreachable(httpRelay, err)
 	}
 	defer sender.Close()
 
@@ -269,16 +344,16 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.It
 		if errors.Is(err, transfer.ErrNobodyJoined) {
 			return nobodyJoined(wait)
 		}
-		return fmt.Errorf("waiting for receiver: %w", err)
+		return failf(exitRelay, err, "The connection to the relay closed while waiting for the receiver. Run the send again.")
 	}
-	fmt.Printf("  %s✓ Receiver joined%s\n", colorGreen, colorReset)
+	fmt.Fprintf(c.out, "  %s✓ Receiver joined%s\n", o.green, o.reset)
 
 	progressBatch := func(batch []transfer.Item) func(fileIdx int, sent, total int64) {
 		return func(fileIdx int, sent, total int64) {
 			if len(batch) > 1 {
-				fmt.Fprintf(os.Stderr, "\n  [%d/%d] %s ", fileIdx+1, len(batch), batch[fileIdx].DisplayName())
+				fmt.Fprintf(c.errw, "\n  [%d/%d] %s ", fileIdx+1, len(batch), batch[fileIdx].DisplayName())
 			}
-			progress(sent, total)
+			c.progress(sent, total)
 		}
 	}
 
@@ -295,10 +370,10 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.It
 			send = sender.SendItemBatch
 		}
 		if err := send(batch, progressBatch(batch)); err != nil {
-			return fmt.Errorf("send file: %w", err)
+			return err
 		}
-		fmt.Fprintf(os.Stderr, "\r%s\n", strings.Repeat(" ", 80))
-		printSentBatchSummary(batch, sizes)
+		fmt.Fprintf(c.errw, "\r%s\n", strings.Repeat(" ", 80))
+		c.printSentBatchSummary(batch, sizes)
 		return nil
 	}
 
@@ -316,7 +391,7 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.It
 		if !stayOpen {
 			break
 		}
-		next, err := readNextSendPaths(ctx)
+		next, err := c.readNextSendPaths(ctx)
 		if err != nil {
 			return err
 		}
@@ -325,41 +400,109 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.It
 		}
 		batch = transfer.ItemsFromPaths(next)
 	}
-	fmt.Println()
+	fmt.Fprintln(c.out)
 	return nil
 }
 
-func printSentBatchSummary(items []transfer.Item, sizes []int64) {
+func (c *cli) printSentBatchSummary(items []transfer.Item, sizes []int64) {
+	o := c.o
 	if len(items) == 1 {
-		fmt.Printf("\r  %s✓ Sent %s%s  %s(%s)%s\n", colorGreen, colorReset, items[0].DisplayName(), colorDim, fmtBytes(sizes[0]), colorReset)
+		fmt.Fprintf(c.out, "\r  %s✓ Sent %s%s  %s(%s)%s\n", o.green, o.reset, items[0].DisplayName(), o.dim, fmtBytes(sizes[0]), o.reset)
 		return
 	}
-	fmt.Printf("  %s✓ Sent %d files%s\n", colorGreen, len(items), colorReset)
+	fmt.Fprintf(c.out, "  %s✓ Sent %d files%s\n", o.green, len(items), o.reset)
 	for i, it := range items {
-		fmt.Printf("    %s%s%s  %s%s%s\n", colorBold, it.DisplayName(), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
+		fmt.Fprintf(c.out, "    %s%s%s  %s%s%s\n", o.bold, it.DisplayName(), o.reset, o.dim, fmtBytes(sizes[i]), o.reset)
 	}
 }
 
-func readNextSendPaths(ctx context.Context) ([]string, error) {
-	fmt.Fprintf(os.Stderr, "\n  %sMore files? Enter paths (space-separated), or press Enter to finish:%s ", colorDim, colorReset)
-	line, err := readLine(ctx)
-	if err != nil {
-		return nil, err
+// readNextSendPaths asks for the next batch of a --stay-open send. An empty
+// line or the end of input finishes the session; a line that names something
+// that cannot be sent is reported and asked again.
+func (c *cli) readNextSendPaths(ctx context.Context) ([]string, error) {
+	for {
+		fmt.Fprintf(c.errw, "\n  %sMore files? Type the paths and press Enter (quote a path with spaces); an empty line finishes:%s ", c.e.dim, c.e.reset)
+		line, err := c.readLine(ctx)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			// Also the end of input: there is nothing more to send.
+			return nil, nil
+		}
+		paths, problem := nextSendPaths(line)
+		if problem == "" {
+			return paths, nil
+		}
+		fmt.Fprintf(c.errw, "\n  %s%s%s\n", c.e.red, problem, c.e.reset)
+		if err != nil {
+			return nil, nil
+		}
 	}
-	fields := strings.Fields(strings.TrimSpace(line))
-	if len(fields) == 0 {
-		return nil, nil
+}
+
+// nextSendPaths turns one typed line into the files of a batch, or says in
+// problem why it cannot.
+func nextSendPaths(line string) (paths []string, problem string) {
+	// A line that is one existing path is taken whole, spaces included.
+	if _, err := os.Stat(line); err == nil {
+		paths = []string{line}
+	} else if paths, err = splitPaths(line); err != nil {
+		return nil, err.Error()
 	}
-	var out []string
-	for _, p := range fields {
+	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
-			return nil, fmt.Errorf("not found: %s", p)
+			return nil, "No such file: " + p
 		}
 		if info.IsDir() {
-			return nil, fmt.Errorf("folders must be zipped for p2p; choose files only, or start a new send: %s", p)
+			return nil, "A folder cannot be added to an open session; start a new send for " + p
 		}
-		out = append(out, p)
+	}
+	return paths, ""
+}
+
+// splitPaths splits a line the way a shell does: spaces separate paths,
+// quotes and backslashes keep a space inside one.
+func splitPaths(line string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	inWord := false
+	var quote rune
+	escaped := false
+	for _, r := range line {
+		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped = false
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\\' && filepath.Separator != '\\':
+			// Not on Windows, where it separates path elements.
+			escaped, inWord = true, true
+		case r == '"' || r == '\'':
+			quote, inWord = r, true
+		case r == ' ' || r == '\t':
+			if inWord {
+				out = append(out, cur.String())
+				cur.Reset()
+				inWord = false
+			}
+		default:
+			cur.WriteRune(r)
+			inWord = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("a quote in that line is not closed")
+	}
+	if inWord {
+		out = append(out, cur.String())
 	}
 	return out, nil
 }

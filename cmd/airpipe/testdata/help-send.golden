@@ -1,0 +1,40 @@
+airpipe send [flags] <file or folder>...
+
+Encrypts the files on this machine and shares them under a passphrase like
+DUSK PINE ECHO GUST 42. The receiver types the passphrase into
+airpipe download or scans the QR code with a phone.
+
+There are two ways to deliver:
+  direct (p2p)   Both sides are online now. The files go from this machine to
+                 the receiver, with no size limit. Several files travel one
+                 after another; a folder travels as one zip.
+  mailbox        The encrypted files are stored on the relay and the receiver
+                 fetches them later. The relay sets how long it keeps them and
+                 the size limit (10 minutes and 500 MB on the default relay).
+                 A folder is stored as one zip.
+
+On a terminal, send asks which one to use. When input is not a terminal
+(a script, a pipe) and nothing below selects one, it uses mailbox.
+
+Flags
+  -d, --direct     Deliver directly (the same as --mode p2p)
+  -m, --mailbox    Store on the relay (the same as --mode mailbox)
+  --mode <mode>    p2p or mailbox; AIRPIPE_MODE sets the default
+  --stay-open      Direct only: after each batch, ask for more files to send
+                   over the same connection. The receiver needs --stay-open
+                   too. One line per batch; quote a path that contains
+                   spaces. An empty line or end of input finishes.
+  --no-p2p         Direct only: skip the device-to-device connection and pass
+                   the encrypted data through the relay (AIRPIPE_NO_P2P=1)
+
+Flags for every command
+  --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
+                  or the value of AIRPIPE_RELAY)
+  --verbose       After a failure, also print the underlying error
+  -h, --help      Show help for the command
+
+Examples
+  airpipe send report.pdf
+  airpipe send -d report.pdf notes.txt
+  airpipe send -m photos/
+  airpipe send --stay-open -d first.bin

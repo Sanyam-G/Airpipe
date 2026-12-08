@@ -1,0 +1,2 @@
+airpipe download: give the passphrase, for example: airpipe download DUSK PINE ECHO GUST 42
+Run airpipe download --help for details.

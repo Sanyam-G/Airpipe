@@ -1,0 +1,2 @@
+airpipe: AIRPIPE_STUN: unsupported STUN entry "turn:relay.example:3478" (want host:port)
+Run airpipe --help for details.

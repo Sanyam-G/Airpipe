@@ -1,0 +1,2 @@
+airpipe send: --mode is "carrier"; it must be p2p or mailbox
+Run airpipe send --help for details.

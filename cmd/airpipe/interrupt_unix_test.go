@@ -7,20 +7,16 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
 	"github.com/Sanyam-G/Airpipe/v5/internal/passphrase"
-	"github.com/Sanyam-G/Airpipe/v5/internal/relay"
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 	"github.com/gorilla/websocket"
 )
@@ -33,24 +29,6 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
-}
-
-// lockedBuffer collects a child's output while the test reads it.
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 type cliProcess struct {
@@ -99,20 +77,6 @@ func (p *cliProcess) interruptAndWait(t *testing.T) (int, time.Duration) {
 		t.Fatalf("still running 15 s after SIGINT:\n%s", p.out.String())
 	}
 	return p.cmd.ProcessState.ExitCode(), time.Since(start)
-}
-
-func startRelay(t *testing.T) *httptest.Server {
-	t.Helper()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s, err := relay.New(context.Background(), relay.Config{
-		AllowAnyOrigin: true, RateLimitPerMin: 10000, MaxUploadBytes: 500 << 20, MaxStoreBytes: 2048 << 20, FileExpiry: 10 * time.Minute,
-	}, log, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(s.Routes())
-	t.Cleanup(func() { srv.Close(); s.Shutdown() })
-	return srv
 }
 
 func filesIn(t *testing.T, dir string) []string {
@@ -238,16 +202,18 @@ func TestSIGINTRemovesThePartialFile(t *testing.T) {
 
 func TestRunInterruptible(t *testing.T) {
 	// A command that finishes is not interrupted.
-	if interrupted, err := runInterruptible(func(context.Context) error { return nil }); interrupted || err != nil {
+	sigCtx, stop := signalContext()
+	defer stop()
+	if interrupted, err := runInterruptible(sigCtx, func(context.Context) error { return nil }); interrupted || err != nil {
 		t.Fatalf("finished command: %v %v", interrupted, err)
 	}
 	wantErr := errors.New("failed")
-	if interrupted, err := runInterruptible(func(context.Context) error { return wantErr }); interrupted || err != wantErr {
+	if interrupted, err := runInterruptible(sigCtx, func(context.Context) error { return wantErr }); interrupted || err != wantErr {
 		t.Fatalf("failed command: %v %v", interrupted, err)
 	}
 	// SIGTERM cancels the context; the command's cleanup runs before the return.
 	cleaned := false
-	interrupted, _ := runInterruptible(func(ctx context.Context) error {
+	interrupted, _ := runInterruptible(sigCtx, func(ctx context.Context) error {
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		<-ctx.Done()
 		cleaned = true
@@ -259,7 +225,7 @@ func TestRunInterruptible(t *testing.T) {
 	// A prompt is abandoned when the context ends.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := readLine(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := newCLI(strings.NewReader(""), io.Discard, io.Discard, nil).readLine(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("readLine after cancel: %v", err)
 	}
 }

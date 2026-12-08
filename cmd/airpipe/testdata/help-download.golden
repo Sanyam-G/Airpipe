@@ -1,0 +1,21 @@
+airpipe download [flags] <WORD WORD WORD WORD NN> [dir]
+
+Fetches what someone sent under a passphrase and saves it in dir (default:
+the current directory). It finds the transfer on its own: files stored on
+the relay are downloaded, and a sender that is waiting is connected to.
+
+Flags
+  --stay-open   Keep the connection after the first batch and wait for more
+                (for a sender that also uses --stay-open)
+  --no-p2p      Skip the device-to-device connection and receive through the
+                relay (or set AIRPIPE_NO_P2P=1)
+
+Flags for every command
+  --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
+                  or the value of AIRPIPE_RELAY)
+  --verbose       After a failure, also print the underlying error
+  -h, --help      Show help for the command
+
+Examples
+  airpipe download DUSK PINE ECHO GUST 42
+  airpipe download DUSK PINE ECHO GUST 42 ~/Downloads

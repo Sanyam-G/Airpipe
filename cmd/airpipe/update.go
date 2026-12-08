@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,8 +17,16 @@ import (
 	"time"
 )
 
-func cmdUpdate() error {
-	banner("update")
+func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
+	rest, err := c.parse(c.flagSet("update"), args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("update", "update takes no arguments, got %q", rest[0])
+	}
+	o := c.o
+	c.banner("update")
 
 	goos := runtime.GOOS
 	goarch := runtime.GOARCH
@@ -27,20 +36,23 @@ func cmdUpdate() error {
 	}
 	asset := fmt.Sprintf("airpipe-%s-%s%s", goos, goarch, ext)
 
-	fmt.Printf("  Current: %s%s%s\n", colorDim, buildVersion, colorReset)
-	fmt.Printf("  Downloading latest for %s/%s...\n", goos, goarch)
+	fmt.Fprintf(c.out, "  Current: %s%s%s\n", o.dim, buildVersion, o.reset)
+	fmt.Fprintf(c.out, "  Downloading latest for %s/%s...\n", goos, goarch)
 
-	binary, err := downloadRelease(latestReleaseAPI, asset, buildVersion)
+	binary, err := downloadRelease(ctx, c.releaseAPI, asset, buildVersion)
 	if errors.Is(err, errUpToDate) {
-		fmt.Printf("  %s✓ Already on the latest release%s\n\n", colorGreen, colorReset)
+		fmt.Fprintf(c.out, "  %s✓ Already on the latest release%s\n\n", o.green, o.reset)
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("download failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return failf(exitRelay, err, "Could not download the latest release (%v). Check your connection and try again.", err)
 	}
 
 	// Find current executable path
-	execPath, err := os.Executable()
+	execPath, err := c.execPath()
 	if err != nil {
 		return fmt.Errorf("could not find current binary: %w", err)
 	}
@@ -85,8 +97,8 @@ func cmdUpdate() error {
 			}
 			os.Remove(tmpPath)
 		}
-		fmt.Printf("  %s✓ Updated %s%s (%s)\n", colorGreen, execPath, colorReset, fmtBytes(int64(len(binary))))
-		fmt.Printf("  %sDelete %s once no airpipe is running.%s\n\n", colorDim, old, colorReset)
+		fmt.Fprintf(c.out, "  %s✓ Updated %s%s (%s)\n", o.green, execPath, o.reset, fmtBytes(int64(len(binary))))
+		fmt.Fprintf(c.out, "  %sDelete %s once no airpipe is running.%s\n\n", o.dim, old, o.reset)
 		return nil
 	}
 
@@ -104,29 +116,27 @@ func cmdUpdate() error {
 		os.Remove(tmpPath)
 	} else {
 		// Need sudo: remove old binary, move new one in
-		fmt.Printf("  Need sudo to update %s\n", execPath)
+		fmt.Fprintf(c.out, "  Need sudo to update %s\n", execPath)
 		cmd := exec.Command("sudo", "sh", "-c", `rm -f "$1" && mv "$2" "$1"`, "sh", execPath, tmpPath)
-		cmd.Stdin = os.Stdin
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+		cmd.Stdin = c.stdin
+		cmd.Stdout = c.out
+		cmd.Stderr = c.errw
 		if err := cmd.Run(); err != nil {
 			os.Remove(tmpPath)
 			return fmt.Errorf("sudo update failed: %w", err)
 		}
 	}
 
-	fmt.Printf("  %s✓ Updated %s%s (%s)\n\n", colorGreen, execPath, colorReset, fmtBytes(int64(len(binary))))
+	fmt.Fprintf(c.out, "  %s✓ Updated %s%s (%s)\n\n", o.green, execPath, o.reset, fmtBytes(int64(len(binary))))
 	return nil
 }
-
-const latestReleaseAPI = "https://api.github.com/repos/Sanyam-G/Airpipe/releases/latest"
 
 var errUpToDate = errors.New("already up to date")
 
 // downloadRelease fetches the named asset of the release described at apiURL
 // and checks it against the SHA-256 digest GitHub records for the asset.
 // It returns errUpToDate when that release is the current version.
-func downloadRelease(apiURL, asset, current string) ([]byte, error) {
+func downloadRelease(ctx context.Context, apiURL, asset, current string) ([]byte, error) {
 	var release struct {
 		Tag    string `json:"tag_name"`
 		Assets []struct {
@@ -135,7 +145,7 @@ func downloadRelease(apiURL, asset, current string) ([]byte, error) {
 			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
-	meta, err := httpGet(apiURL, 20*time.Second)
+	meta, err := httpGet(ctx, apiURL, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +163,7 @@ func downloadRelease(apiURL, asset, current string) ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("release has no checksum for %s", asset)
 		}
-		binary, err := httpGet(a.URL, 5*time.Minute)
+		binary, err := httpGet(ctx, a.URL, 5*time.Minute)
 		if err != nil {
 			return nil, err
 		}
@@ -166,8 +176,12 @@ func downloadRelease(apiURL, asset, current string) ([]byte, error) {
 	return nil, fmt.Errorf("latest release has no %s", asset)
 }
 
-func httpGet(url string, timeout time.Duration) ([]byte, error) {
-	resp, err := (&http.Client{Timeout: timeout}).Get(url)
+func httpGet(ctx context.Context, url string, timeout time.Duration) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		return nil, err
 	}

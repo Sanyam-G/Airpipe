@@ -1,0 +1,52 @@
+airpipe sends files between devices, encrypted end to end.
+
+Usage
+  airpipe send [flags] <file or folder>...
+  airpipe download [flags] <WORD WORD WORD WORD NN> [dir]
+  airpipe receive [flags] [dir]
+  airpipe update
+  airpipe version
+  airpipe help [command]
+
+Commands
+  send      Encrypt files and share them under a passphrase
+            like DUSK PINE ECHO GUST 42
+  download  Fetch what someone sent, using the passphrase they gave you
+  receive   Show a passphrase and a QR code, then wait for a sender
+  update    Replace this binary with the latest release
+  version   Print the installed version
+  help      Show this text, or the help for one command
+
+Flags for every command
+  --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
+                  or the value of AIRPIPE_RELAY)
+  --verbose       After a failure, also print the underlying error
+  -h, --help      Show help for the command
+
+Environment
+  AIRPIPE_RELAY     Relay address, the same as --relay
+  AIRPIPE_MODE      p2p or mailbox: how send delivers, the same as --mode
+  AIRPIPE_NO_P2P=1  The same as --no-p2p on every command
+  AIRPIPE_STUN      Comma-separated STUN servers (host:port) for the direct
+                    connection, or none to use local network addresses only
+
+Exit codes
+  0    done
+  1    any other failure
+  2    wrong flags or arguments, or a path that does not exist
+  3    no transfer found for the passphrase, or nobody joined in time
+  4    the relay is unreachable, refused the request, or runs another version
+  5    larger than the relay stores, or the relay is full
+  6    the other side disconnected before the transfer finished
+  130  interrupted (Ctrl+C)
+
+Examples
+  airpipe send report.pdf
+  airpipe send -d photo.jpg notes.txt     # both sides online: files go directly
+  airpipe send -m photos/                 # stored on the relay as one zip
+  airpipe download DUSK PINE ECHO GUST 42
+  airpipe receive ~/Downloads
+  airpipe --relay https://my.relay send a.zip
+
+Source      https://github.com/Sanyam-G/Airpipe
+Web sender  https://airpipe.sanyamgarg.com

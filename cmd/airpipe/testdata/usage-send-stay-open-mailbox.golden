@@ -1,0 +1,2 @@
+airpipe send: --stay-open works only with a direct send (-d); a mailbox send ends after its upload
+Run airpipe send --help for details.

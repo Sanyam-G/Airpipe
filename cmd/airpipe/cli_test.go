@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
@@ -54,35 +55,34 @@ func TestFmtBytes(t *testing.T) {
 	}
 }
 
-func TestParseReceiveFlags(t *testing.T) {
-	stay, noP2P, rest := parseReceiveFlags([]string{"--stay-open", "RIVER", "--no-p2p", "FALCON"})
-	if !stay || !noP2P || len(rest) != 2 {
-		t.Fatalf("got stay=%v noP2P=%v rest=%v", stay, noP2P, rest)
+func TestFlagsAnywhere(t *testing.T) {
+	c := testCLI(nil)
+	flags, parse := c.receiveFlagSet("download")
+	rest, err := parse([]string{"--stay-open", "RIVER", "--relay", "http://r.example", "FALCON", "--no-p2p", "--", "--odd-name"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	stay, noP2P, rest = parseReceiveFlags([]string{"RIVER", "FALCON"})
-	if stay || noP2P || len(rest) != 2 {
-		t.Fatalf("got stay=%v noP2P=%v rest=%v", stay, noP2P, rest)
+	if !flags.stayOpen || !flags.noP2P || c.relay != "http://r.example" {
+		t.Fatalf("flags: %+v relay %q", flags, c.relay)
+	}
+	if want := []string{"RIVER", "FALCON", "--odd-name"}; !slices.Equal(rest, want) {
+		t.Fatalf("plain arguments: %q, want %q", rest, want)
 	}
 }
 
 func TestP2POptionsFromEnv(t *testing.T) {
-	t.Setenv("AIRPIPE_NO_P2P", "")
-	t.Setenv("AIRPIPE_STUN", "")
-	opts, err := p2pOptions(false)
+	opts, err := testCLI(nil).p2pOptions(false)
 	if err != nil || opts.NoP2P || opts.STUN != nil {
 		t.Fatalf("defaults: %+v, %v", opts, err)
 	}
-	if opts, _ := p2pOptions(true); !opts.NoP2P {
+	if opts, _ := testCLI(nil).p2pOptions(true); !opts.NoP2P {
 		t.Fatal("--no-p2p was not applied")
 	}
-	t.Setenv("AIRPIPE_NO_P2P", "1")
-	t.Setenv("AIRPIPE_STUN", "none")
-	opts, err = p2pOptions(false)
+	opts, err = testCLI(map[string]string{"AIRPIPE_NO_P2P": "1", "AIRPIPE_STUN": "none"}).p2pOptions(false)
 	if err != nil || !opts.NoP2P || opts.STUN == nil || len(opts.STUN) != 0 {
 		t.Fatalf("env: %+v, %v", opts, err)
 	}
-	t.Setenv("AIRPIPE_STUN", "turn:relay.example:3478")
-	if _, err := p2pOptions(false); err == nil {
+	if _, err := testCLI(map[string]string{"AIRPIPE_STUN": "turn:relay.example:3478"}).p2pOptions(false); err == nil {
 		t.Fatal("a TURN entry was accepted as STUN")
 	}
 }
@@ -104,7 +104,7 @@ func TestCheckRelay(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"version":"vX","protocol_version":%d}`, c.proto)
 		}))
-		_, err := checkRelay(context.Background(), srv.URL)
+		_, err := testCLI(nil).checkRelay(context.Background(), srv.URL)
 		srv.Close()
 		if (err == nil) != c.ok {
 			t.Errorf("protocol %d: err = %v, want ok=%v", c.proto, err, c.ok)
@@ -126,19 +126,19 @@ func TestDownloadReleaseVerifiesChecksum(t *testing.T) {
 	defer srv.Close()
 
 	digest = "sha256:" + sumOfHello
-	if got, err := downloadRelease(srv.URL, "airpipe-test", "v1.0.0"); err != nil || string(got) != "hello" {
+	if got, err := downloadRelease(context.Background(), srv.URL, "airpipe-test", "v1.0.0"); err != nil || string(got) != "hello" {
 		t.Fatalf("matching checksum: %q, %v", got, err)
 	}
 	for _, bad := range []string{"sha256:" + sumOfHello[:63] + "0", ""} {
 		digest = bad
-		if _, err := downloadRelease(srv.URL, "airpipe-test", "v1.0.0"); err == nil {
+		if _, err := downloadRelease(context.Background(), srv.URL, "airpipe-test", "v1.0.0"); err == nil {
 			t.Fatalf("digest %q should be rejected", bad)
 		}
 	}
-	if _, err := downloadRelease(srv.URL, "airpipe-other", "v1.0.0"); err == nil {
+	if _, err := downloadRelease(context.Background(), srv.URL, "airpipe-other", "v1.0.0"); err == nil {
 		t.Fatal("missing asset should be an error")
 	}
-	if _, err := downloadRelease(srv.URL, "airpipe-test", "v1.1.0"); !errors.Is(err, errUpToDate) {
+	if _, err := downloadRelease(context.Background(), srv.URL, "airpipe-test", "v1.1.0"); !errors.Is(err, errUpToDate) {
 		t.Fatalf("same version: %v, want errUpToDate", err)
 	}
 }

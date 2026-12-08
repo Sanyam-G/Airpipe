@@ -1,0 +1,2 @@
+airpipe send: use only one of --mode, -d/--direct and -m/--mailbox
+Run airpipe send --help for details.
