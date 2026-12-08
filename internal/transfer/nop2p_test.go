@@ -59,7 +59,9 @@ func runLivePair(t *testing.T, token string, senderOpts, receiverOpts transfer.P
 	}()
 
 	if err := sender.WaitForPeer(10 * time.Second); err != nil {
-		t.Fatalf("wait for peer: %v", err)
+		sender.Close()
+		wg.Wait()
+		t.Fatalf("wait for peer: %v (receiver: %q, %v)", err, recvPath, recvErr)
 	}
 	// SendBatch keeps the transport state readable; SendFiles resets it.
 	if err := sender.SendBatch([]string{src}, nil); err != nil {

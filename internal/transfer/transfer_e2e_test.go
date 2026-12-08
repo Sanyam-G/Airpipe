@@ -29,23 +29,28 @@ func startTestRelay(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws/", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Path[len("/ws/"):]
+		// One lock from the handshake answer to the place in the room: a
+		// client whose dial has returned is in its room before the next
+		// client's first message is forwarded. Without it two clients that
+		// connect in the same instant can be placed in the other order, and
+		// the second one's PeerJoin is forwarded to nobody.
+		mu.Lock()
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
+			mu.Unlock()
 			return
 		}
 		defer conn.Close()
 
-		mu.Lock()
 		rm, ok := rooms[token]
 		if !ok {
 			rm = &room{}
 			rooms[token] = rm
 		}
-		mu.Unlock()
-
 		rm.mu.Lock()
 		rm.clients = append(rm.clients, conn)
 		rm.mu.Unlock()
+		mu.Unlock()
 
 		for {
 			mt, msg, err := conn.ReadMessage()
