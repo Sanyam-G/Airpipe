@@ -102,3 +102,60 @@ func TestEncodeV1RejectsEmptyFilename(t *testing.T) {
 		t.Fatal("expected error for empty filename")
 	}
 }
+
+func TestDecodeRejectsTruncatedAndOversizedLengths(t *testing.T) {
+	for name, payload := range map[string][]byte{
+		"empty":                {},
+		"short":                {0, 0, 0},
+		"amb2 no count":        []byte("AMB2"),
+		"amb2 zero entries":    append([]byte("AMB2"), 0, 0, 0, 0),
+		"amb2 too many":        append([]byte("AMB2"), 0, 0, 1, 1),
+		"amb2 huge name":       append([]byte("AMB2"), 0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff),
+		"amb2 huge content":    append([]byte("AMB2"), 0, 0, 0, 1, 0, 0, 0, 1, 'a', 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff),
+		"amb2 trailing bytes":  append(mustHex(t, fixtureAMB2Hex), 0),
+		"legacy name too long": {0, 0, 0, 9, 'a'},
+		"legacy zero name":     {0, 0, 0, 0, 'a'},
+	} {
+		if _, err := mailbox.Decode(payload); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func FuzzDecode(f *testing.F) {
+	for _, h := range []string{fixtureV1Hex, fixtureAMB2Hex} {
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
+	f.Add([]byte("AMB2"))
+	f.Add(append([]byte("AMB2"), 0, 0, 0, 1, 0, 0, 0, 1, 'a', 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff))
+	f.Add([]byte{0, 0, 0, 1, 'a'})
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		entries, err := mailbox.Decode(payload)
+		if err != nil {
+			return
+		}
+		if len(entries) == 0 {
+			t.Fatal("decode succeeded with no entries")
+		}
+		// A payload that decodes must re-encode to the same bytes.
+		var again []byte
+		if bytes.HasPrefix(payload, []byte("AMB2")) {
+			again, err = mailbox.EncodeAMB2(entries)
+		} else {
+			if len(entries) != 1 {
+				t.Fatalf("legacy payload decoded to %d entries", len(entries))
+			}
+			again, err = mailbox.EncodeV1(entries[0].Name, entries[0].Content)
+		}
+		if err != nil {
+			t.Fatalf("re-encode: %v", err)
+		}
+		if !bytes.Equal(again, payload) {
+			t.Fatal("re-encoded payload differs from its input")
+		}
+	})
+}

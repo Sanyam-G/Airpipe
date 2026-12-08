@@ -62,12 +62,14 @@ func DecodeMessage(data []byte) (Message, error) {
 	}
 	msgType := MessageType(data[0])
 	payloadLen := binary.BigEndian.Uint32(data[1:5])
-	if len(data) < int(5+payloadLen) {
+	// Compare in 64 bits: 5+payloadLen wraps in uint32 for lengths near 4 GiB.
+	if uint64(len(data)) < 5+uint64(payloadLen) {
 		return Message{}, errors.New("incomplete message")
 	}
+	end := 5 + int(payloadLen)
 	return Message{
 		Type:    msgType,
-		Payload: data[5 : 5+payloadLen],
+		Payload: data[5:end],
 	}, nil
 }
 
