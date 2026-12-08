@@ -113,15 +113,22 @@ func (rm *RoomManager) deleteLocked(room *Room) {
 
 // Waiting reports whether a room exists with exactly one connected client.
 func (rm *RoomManager) Waiting(token string) bool {
+	waiting, _ := rm.Status(token)
+	return waiting
+}
+
+// Status reports whether the room for token holds exactly one client
+// (waiting) or two (full). Both are false when no room exists.
+func (rm *RoomManager) Status(token string) (waiting, full bool) {
 	rm.mu.RLock()
 	room, exists := rm.rooms[token]
 	rm.mu.RUnlock()
 	if !exists {
-		return false
+		return false, false
 	}
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	return len(room.clients) == 1
+	return len(room.clients) == 1, len(room.clients) >= 2
 }
 
 func (rm *RoomManager) DeleteRoom(token string) {

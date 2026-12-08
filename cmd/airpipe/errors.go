@@ -58,6 +58,9 @@ func failf(code int, cause error, format string, a ...any) error {
 
 var errInterrupted = &cliError{code: exitInterrupted, msg: "Interrupted."}
 
+// roomFullText is the message for a room that already has its two clients.
+const roomFullText = "Someone else is already receiving this transfer."
+
 // classify gives every error an exit status and a sentence.
 func classify(err error) *cliError {
 	var ce *cliError
@@ -79,7 +82,7 @@ func classify(err error) *cliError {
 			msg: "The other side disconnected before the transfer finished. Nothing was saved; run the transfer again."}
 	case errors.As(err, &closeErr) && closeErr.Text == "room full":
 		return &cliError{code: exitError, cause: err,
-			msg: "Someone else is already receiving this transfer."}
+			msg: roomFullText}
 	case errors.Is(err, transfer.ErrNoSender):
 		return &cliError{code: exitNotFound, cause: err,
 			msg: "No transfer found for that passphrase: nothing was sent to this side. The sender may have closed, or a word is mistyped."}

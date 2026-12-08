@@ -500,7 +500,7 @@ func TestRoomStatusEndpoint(t *testing.T) {
 	s := newTestServer(t)
 	token := "00112233aabbccdd00112233aabbccdd"
 
-	check := func(path string, wantStatus int, wantWaiting bool) {
+	check := func(path string, wantStatus int, wantWaiting bool, wantFull ...bool) {
 		t.Helper()
 		req := httptest.NewRequest("GET", path, nil)
 		req.SetPathValue("token", path[len("/room/"):])
@@ -514,12 +514,16 @@ func TestRoomStatusEndpoint(t *testing.T) {
 		}
 		var body struct {
 			Waiting bool `json:"waiting"`
+			Full    bool `json:"full"`
 		}
 		if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
 		if body.Waiting != wantWaiting {
 			t.Fatalf("%s: waiting %v, want %v", path, body.Waiting, wantWaiting)
+		}
+		if want := len(wantFull) > 0 && wantFull[0]; body.Full != want {
+			t.Fatalf("%s: full %v, want %v", path, body.Full, want)
 		}
 	}
 
@@ -530,7 +534,7 @@ func TestRoomStatusEndpoint(t *testing.T) {
 	check("/room/"+token, http.StatusOK, true)
 
 	room.AddClient(&websocket.Conn{})
-	check("/room/"+token, http.StatusOK, false)
+	check("/room/"+token, http.StatusOK, false, true)
 
 	check("/room/not-a-token", http.StatusBadRequest, false)
 

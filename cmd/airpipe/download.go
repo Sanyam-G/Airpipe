@@ -69,7 +69,11 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 		// Nothing is stored under the passphrase. A sender that waits is in
 		// the room for it; when the relay says the room is empty there is
 		// nothing to wait for.
-		if waiting, known := roomWaiting(ctx, httpRelay, derivedToken); known && !waiting {
+		waiting, full, known := roomStatus(ctx, httpRelay, derivedToken)
+		if full {
+			return failf(exitError, nil, roomFullText)
+		}
+		if known && !waiting {
 			return notFound(info, nil)
 		}
 		c.busy("Connecting to the sender...")
@@ -131,24 +135,26 @@ func notFound(info relayInfo, cause error) error {
 	return failf(exitNotFound, cause, "No transfer found for that passphrase. It may have expired (stored files last %s), the sender may have closed, or a word is mistyped.", info.expiryText())
 }
 
-// roomWaiting asks the relay whether one client is waiting in the room for
-// token. known is false when the relay gave no usable answer; the caller
-// then joins the room to find out.
-func roomWaiting(ctx context.Context, httpRelay, token string) (waiting, known bool) {
+// roomStatus asks the relay about the room for token: one client waiting in
+// it, or two already in it (full). known is false when the relay gave no
+// usable answer; the caller then joins the room to find out. Relays up to
+// v5.1.0 do not report full, so for them a full room reads as not waiting.
+func roomStatus(ctx context.Context, httpRelay, token string) (waiting, full, known bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpRelay+"/room/"+token, nil)
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
 	resp, err := quickHTTP.Do(req)
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
 	defer resp.Body.Close()
 	var status struct {
 		Waiting *bool `json:"waiting"`
+		Full    bool  `json:"full"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&status) != nil || status.Waiting == nil {
-		return false, false
+		return false, false, false
 	}
-	return *status.Waiting, true
+	return *status.Waiting, status.Full, true
 }

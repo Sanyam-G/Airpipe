@@ -80,6 +80,18 @@ test('a full room is reported as someone else receiving', async () => {
   assert.equal(page.text('errmsg'), 'Someone else is already receiving this transfer.');
 });
 
+test('a room the relay reports as full is joined, so "room full" is shown, not "No transfer found"', async () => {
+  const routes = relay(404, false);
+  routes['GET /room/' + token] = () => ({ status: 200, json: { waiting: false, full: true } });
+  const page = openPage('download.html', link, routes);
+  await page.settle();
+  assert.notDeepEqual(page.visible(), ['notfound']);
+  assert.equal(page.sockets.length, 1);
+  page.sockets[0].onclose({ reason: 'room full' });
+  assert.deepEqual(page.visible(), ['error']);
+  assert.equal(page.text('errmsg'), 'Someone else is already receiving this transfer.');
+});
+
 // stored builds what the relay holds for a mailbox transfer of entries.
 function stored(page, entries) {
   const plain = entries.length === 1

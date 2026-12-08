@@ -263,6 +263,45 @@ func TestDownloadIntoAFullRoom(t *testing.T) {
 	}
 }
 
+// A second receiver of a live transfer is told that someone else is
+// receiving it, not that no transfer exists. The room's two clients are real
+// and /room is answered by the relay itself.
+func TestDownloadWhileAnotherReceiverIsConnected(t *testing.T) {
+	srv := startRelay(t)
+	const phrase = "DUSK PINE ECHO GUST 42"
+	token := passphrase.Derive(phrase).Token
+	for i := 0; i < 2; i++ {
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/"+token, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+	}
+	// The relay places a client after the upgrade; wait until both count.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err := http.Get(srv.URL + "/room/" + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st struct{ Full bool }
+		json.NewDecoder(resp.Body).Decode(&st)
+		resp.Body.Close()
+		if st.Full {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never reported the room as full")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r := runCLI(t, map[string]string{"AIRPIPE_STUN": "none"}, "", "--relay", srv.URL, "download", phrase)
+	if r.code != exitError || !strings.Contains(r.stderr, "Someone else is already receiving this transfer.") ||
+		strings.Contains(r.stderr, "No transfer found") {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+}
+
 // A passphrase typed with dashes and in lower case fetches what was sent
 // under the generated form.
 func TestDownloadRepairsThePassphrase(t *testing.T) {

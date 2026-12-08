@@ -535,9 +535,13 @@ func (s *Server) handleRoomStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid token", http.StatusBadRequest)
 		return
 	}
+	waiting, full := s.roomManager.Status(token)
 	w.Header().Set("Content-Type", "application/json")
+	// "full" was added after v5.1.0; clients that do not read it see the
+	// same "waiting" as before.
 	json.NewEncoder(w).Encode(map[string]any{
-		"waiting": s.roomManager.Waiting(token),
+		"waiting": waiting,
+		"full":    full,
 	})
 }
 

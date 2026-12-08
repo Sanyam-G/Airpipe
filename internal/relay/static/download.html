@@ -232,7 +232,10 @@ async function lookup() {
   if (probe.status !== 404) throw new Error('The relay answered with HTTP ' + probe.status + '.');
   try {
     const room = await fetch('/room/' + token);
-    if (room.ok && (await room.json()).waiting === false) return 'none';
+    // A full room (a field relays after v5.1.0 add) is joined, so the
+    // relay's "room full" answer is shown instead of "No transfer found".
+    const st = room.ok ? await room.json() : null;
+    if (st && st.waiting === false && st.full !== true) return 'none';
   } catch (_) { }
   return 'live';
 }
