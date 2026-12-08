@@ -10,7 +10,7 @@ import (
 
 const usageText = `Usage
   {b}airpipe send{/} [flags] <file or folder>...
-  {b}airpipe download{/} [flags] <WORD WORD WORD WORD NN> [dir]
+  {b}airpipe download{/} [flags] [WORD WORD WORD WORD NN] [dir]
   {b}airpipe receive{/} [flags] [dir]
   {b}airpipe update{/}
   {b}airpipe version{/}
@@ -51,12 +51,13 @@ Commands
 
 ` + globalFlagsText + `
 Environment
-  {b}AIRPIPE_RELAY{/}     Relay address, the same as --relay
-  {b}AIRPIPE_MODE{/}      p2p or mailbox: how {b}send{/} delivers, the same as --mode
-  {b}AIRPIPE_NO_P2P=1{/}  The same as --no-p2p on every command
-  {b}AIRPIPE_STUN{/}      Comma-separated STUN servers (host:port) for the direct
-                    connection, or {b}none{/} to use local network addresses only
-  {b}NO_COLOR{/}          Any value switches colours off
+  {b}AIRPIPE_RELAY{/}       Relay address, the same as --relay
+  {b}AIRPIPE_MODE{/}        p2p or mailbox: how {b}send{/} delivers, the same as --mode
+  {b}AIRPIPE_NO_P2P=1{/}    The same as --no-p2p on every command
+  {b}AIRPIPE_PASSPHRASE{/}  The passphrase for {b}download{/}, in place of typing it
+  {b}AIRPIPE_STUN{/}        Comma-separated STUN servers (host:port) for the direct
+                      connection, or {b}none{/} for local network addresses only
+  {b}NO_COLOR{/}            Any value switches colours off
 
 Output
   On a terminal, airpipe draws a QR code, colours and a progress bar. The
@@ -119,13 +120,20 @@ Examples
   airpipe send --stay-open -d first.bin
 `,
 
-	"download": `{b}airpipe download{/} [flags] <WORD WORD WORD WORD NN> [dir]
+	"download": `{b}airpipe download{/} [flags] [WORD WORD WORD WORD NN] [dir]
 
 Fetches what someone sent under a passphrase and saves it in dir (default:
 the current directory). It finds the transfer on its own: files stored on
 the relay are downloaded, and a sender that is waiting is connected to.
 
+The passphrase ends with its number; what follows it is the directory.
+Upper or lower case, and dashes, underscores or commas between the words,
+are all read the same: dusk-pine-echo-gust-42 works. Without a passphrase
+on the command line, download reads AIRPIPE_PASSPHRASE, or asks for it on
+a terminal, so it need not end up in the shell history.
+
 Flags
+  {b}-o{/}, {b}--out{/} <dir>  Save into this directory (it must exist)
   {b}--stay-open{/}   Keep the connection after the first batch and wait for more
                 (for a sender that also uses --stay-open)
   {b}--no-p2p{/}      Skip the device-to-device connection and receive through the
@@ -135,6 +143,7 @@ Flags
 Examples
   airpipe download DUSK PINE ECHO GUST 42
   airpipe download DUSK PINE ECHO GUST 42 ~/Downloads
+  airpipe download -o ~/Downloads dusk-pine-echo-gust-42
 `,
 
 	"receive": `{b}airpipe receive{/} [flags] [dir]
@@ -144,6 +153,7 @@ machine. The sender opens the link, or types the passphrase on the relay's
 web page. Files are saved in dir (default: the current directory).
 
 Flags
+  {b}-o{/}, {b}--out{/} <dir>  Save into this directory (it must exist)
   {b}--stay-open{/}   Keep waiting for more batches after the first (Ctrl+C to stop)
   {b}--no-p2p{/}      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)

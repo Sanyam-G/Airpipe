@@ -77,6 +77,12 @@ func classify(err error) *cliError {
 	case errors.As(err, &closeErr) && closeErr.Text == "peer disconnected":
 		return &cliError{code: exitPeerGone, cause: err,
 			msg: "The other side disconnected before the transfer finished. Nothing was saved; run the transfer again."}
+	case errors.As(err, &closeErr) && closeErr.Text == "room full":
+		return &cliError{code: exitError, cause: err,
+			msg: "Someone else is already receiving this transfer."}
+	case errors.Is(err, transfer.ErrNoSender):
+		return &cliError{code: exitNotFound, cause: err,
+			msg: "No transfer found for that passphrase: nothing was sent to this side. The sender may have closed, or a word is mistyped."}
 	case transfer.IsConnectionError(err):
 		return &cliError{code: exitPeerGone, cause: err,
 			msg: "The connection closed before the transfer finished: the other side or the relay went away. Run the transfer again."}

@@ -5,6 +5,7 @@ machine. The sender opens the link, or types the passphrase on the relay's
 web page. Files are saved in dir (default: the current directory).
 
 Flags
+  -o, --out <dir>  Save into this directory (it must exist)
   --stay-open   Keep waiting for more batches after the first (Ctrl+C to stop)
   --no-p2p      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)

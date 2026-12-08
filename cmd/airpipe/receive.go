@@ -14,6 +14,7 @@ import (
 type receiveFlags struct {
 	stayOpen bool
 	noP2P    bool
+	out      string
 }
 
 func (c *cli) receiveFlagSet(name string) (*receiveFlags, func(args []string) ([]string, error)) {
@@ -21,6 +22,8 @@ func (c *cli) receiveFlagSet(name string) (*receiveFlags, func(args []string) ([
 	var f receiveFlags
 	fs.BoolVar(&f.stayOpen, "stay-open", false, "")
 	fs.BoolVar(&f.noP2P, "no-p2p", false, "")
+	fs.StringVar(&f.out, "out", "", "")
+	fs.StringVar(&f.out, "o", "", "")
 	if name == "receive" {
 		fs.BoolVar(&c.noQR, "no-qr", false, "")
 		fs.BoolVar(&c.showLink, "link", false, "")
@@ -37,9 +40,15 @@ func (c *cli) cmdReceive(ctx context.Context, args []string) error {
 	if len(rest) > 1 {
 		return usagef("receive", "receive takes one directory, got %d arguments", len(rest))
 	}
-	destDir := "."
 	if len(rest) == 1 {
-		destDir = rest[0]
+		if flags.out != "" {
+			return usagef("receive", "the directory is given twice: %s and --out %s", rest[0], flags.out)
+		}
+		flags.out = rest[0]
+	}
+	destDir, err := destination("receive", flags.out)
+	if err != nil {
+		return err
 	}
 	relay, err := c.relayURL()
 	if err != nil {

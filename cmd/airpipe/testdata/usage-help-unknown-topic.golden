@@ -2,7 +2,7 @@ airpipe: no help for "frob"
 
 Usage
   airpipe send [flags] <file or folder>...
-  airpipe download [flags] <WORD WORD WORD WORD NN> [dir]
+  airpipe download [flags] [WORD WORD WORD WORD NN] [dir]
   airpipe receive [flags] [dir]
   airpipe update
   airpipe version

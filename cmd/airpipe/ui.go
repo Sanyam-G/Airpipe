@@ -118,6 +118,13 @@ func (c *cli) progress(label string, heading bool, done, total int64) {
 	c.bar.update(label, heading, done, total)
 }
 
+// errPrintf writes to stderr without a line end, for a prompt.
+func (c *cli) errPrintf(format string, a ...any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fmt.Fprintf(c.errw, format, a...)
+}
+
 // gap prints an empty line between blocks on a terminal.
 func (c *cli) gap() {
 	if c.errTTY && !c.quiet {

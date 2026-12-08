@@ -2,7 +2,7 @@ airpipe sends files between devices, encrypted end to end.
 
 Usage
   airpipe send [flags] <file or folder>...
-  airpipe download [flags] <WORD WORD WORD WORD NN> [dir]
+  airpipe download [flags] [WORD WORD WORD WORD NN] [dir]
   airpipe receive [flags] [dir]
   airpipe update
   airpipe version
@@ -25,12 +25,13 @@ Flags for every command
   -h, --help      Show help for the command
 
 Environment
-  AIRPIPE_RELAY     Relay address, the same as --relay
-  AIRPIPE_MODE      p2p or mailbox: how send delivers, the same as --mode
-  AIRPIPE_NO_P2P=1  The same as --no-p2p on every command
-  AIRPIPE_STUN      Comma-separated STUN servers (host:port) for the direct
-                    connection, or none to use local network addresses only
-  NO_COLOR          Any value switches colours off
+  AIRPIPE_RELAY       Relay address, the same as --relay
+  AIRPIPE_MODE        p2p or mailbox: how send delivers, the same as --mode
+  AIRPIPE_NO_P2P=1    The same as --no-p2p on every command
+  AIRPIPE_PASSPHRASE  The passphrase for download, in place of typing it
+  AIRPIPE_STUN        Comma-separated STUN servers (host:port) for the direct
+                      connection, or none for local network addresses only
+  NO_COLOR            Any value switches colours off
 
 Output
   On a terminal, airpipe draws a QR code, colours and a progress bar. The

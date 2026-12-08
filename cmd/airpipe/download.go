@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
-	"strings"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
 	"github.com/Sanyam-G/Airpipe/v5/internal/mailbox"
@@ -19,8 +20,9 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(args) == 0 {
-		return usagef("download", "give the passphrase, for example: airpipe download DUSK PINE ECHO GUST 42")
+	phrase, destDir, err := c.phraseAndDest(ctx, args, flags.out)
+	if err != nil {
+		return err
 	}
 	relay, err := c.relayURL()
 	if err != nil {
@@ -30,20 +32,8 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The last arg may be a destination dir rather than part of the passphrase.
-	destDir := "."
-	phraseArgs := args
-
-	if len(args) > 1 {
-		last := args[len(args)-1]
-		if info, err := os.Stat(last); err == nil && info.IsDir() {
-			destDir = last
-			phraseArgs = args[:len(args)-1]
-		}
-	}
 
 	// Key derivation takes about as long as the relay check; run both at once.
-	phrase := strings.Join(phraseArgs, " ")
 	derived := make(chan passphrase.Secrets, 1)
 	go func() { derived <- passphrase.Derive(phrase) }()
 	info, err := c.checkRelay(ctx, relay)
@@ -76,11 +66,17 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 	resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		// Nothing is stored under the passphrase: look for a waiting sender.
+		// Nothing is stored under the passphrase. A sender that waits is in
+		// the room for it; when the relay says the room is empty there is
+		// nothing to wait for.
+		if waiting, known := roomWaiting(ctx, httpRelay, derivedToken); known && !waiting {
+			return notFound(info, nil)
+		}
 		c.busy("Connecting to the sender...")
 		receiver := transfer.NewReceiver(toWS(relay), derivedToken, derivedKey[:])
 		receiver.SetContext(ctx)
 		receiver.P2POptions = p2pOpts
+		receiver.FirstMessageWait = c.firstMessageWait
 		if err := receiver.ConnectLive(); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -88,7 +84,11 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 			return notFound(info, err)
 		}
 		defer receiver.Close()
-		return c.receiveInto(receiver, destDir, flags.stayOpen)
+		err := c.receiveInto(receiver, destDir, flags.stayOpen)
+		if errors.Is(err, transfer.ErrNoSender) {
+			return notFound(info, err)
+		}
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
 		return failf(exitRelay, nil, "The relay answered HTTP %d to the lookup. Try again in a minute.", resp.StatusCode)
@@ -129,4 +129,26 @@ func (c *cli) cmdDownload(ctx context.Context, args []string) error {
 // notFound is the error for a passphrase that leads to no transfer.
 func notFound(info relayInfo, cause error) error {
 	return failf(exitNotFound, cause, "No transfer found for that passphrase. It may have expired (stored files last %s), the sender may have closed, or a word is mistyped.", info.expiryText())
+}
+
+// roomWaiting asks the relay whether one client is waiting in the room for
+// token. known is false when the relay gave no usable answer; the caller
+// then joins the room to find out.
+func roomWaiting(ctx context.Context, httpRelay, token string) (waiting, known bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpRelay+"/room/"+token, nil)
+	if err != nil {
+		return false, false
+	}
+	resp, err := quickHTTP.Do(req)
+	if err != nil {
+		return false, false
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Waiting *bool `json:"waiting"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&status) != nil || status.Waiting == nil {
+		return false, false
+	}
+	return *status.Waiting, true
 }

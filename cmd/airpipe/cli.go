@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/p2p"
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
@@ -62,6 +63,9 @@ type cli struct {
 	noQR bool
 	// showLink prints the long link on the ready screen as well.
 	showLink bool
+	// firstMessageWait, when set, replaces how long download waits for a
+	// sender's first frame (tests).
+	firstMessageWait time.Duration
 	// size, when set, replaces the terminal size (tests).
 	size func() (cols, rows int)
 }

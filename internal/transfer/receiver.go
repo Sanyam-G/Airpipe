@@ -18,6 +18,14 @@ type msgReader func() (Message, error)
 // A reloaded sender re-announces its version mid-session; the receive session must re-open from negotiation.
 var errSenderRestarted = errors.New("sender restarted")
 
+// ErrNoSender is returned when a receiver joined a room and nothing arrived
+// in firstMessageWait: no sender is there, or it never started.
+var ErrNoSender = errors.New("no sender answered")
+
+// DefaultFirstMessageWait is how long a receiver that joined a room waits for
+// the sender's first frame.
+const DefaultFirstMessageWait = 30 * time.Second
+
 // ErrNobodyJoined is returned when the wait for the other side ran out: the
 // caller's own limit passed, or the relay closed the room at its limit.
 var ErrNobodyJoined = errors.New("nobody joined in time")
@@ -48,6 +56,9 @@ type Receiver struct {
 	// WaitTimeout is how long Connect waits for the sender; zero means
 	// DefaultReceiveWait.
 	WaitTimeout time.Duration
+	// FirstMessageWait is how long a session waits for the sender's first
+	// frame; zero means DefaultFirstMessageWait.
+	FirstMessageWait time.Duration
 
 	relayURL string
 	token    string
@@ -336,7 +347,11 @@ func isSessionEndReadErr(err error) bool {
 }
 
 func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionCleanup, primed *Message, err error) {
-	r.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	firstWait := r.FirstMessageWait
+	if firstWait <= 0 {
+		firstWait = DefaultFirstMessageWait
+	}
+	r.conn.SetReadDeadline(time.Now().Add(firstWait))
 	first, err := readSignalMsg(r.conn, r.key)
 	for err == nil && first.Type == MsgTypeVersion {
 		if verr := r.reHandshake(first); verr != nil {
@@ -345,6 +360,10 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 		first, err = readSignalMsg(r.conn, r.key)
 	}
 	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, cleanup, nil, ErrNoSender
+		}
 		return nil, cleanup, nil, fmt.Errorf("read first message: %w", err)
 	}
 	r.conn.SetReadDeadline(time.Time{})

@@ -1,10 +1,17 @@
-airpipe download [flags] <WORD WORD WORD WORD NN> [dir]
+airpipe download [flags] [WORD WORD WORD WORD NN] [dir]
 
 Fetches what someone sent under a passphrase and saves it in dir (default:
 the current directory). It finds the transfer on its own: files stored on
 the relay are downloaded, and a sender that is waiting is connected to.
 
+The passphrase ends with its number; what follows it is the directory.
+Upper or lower case, and dashes, underscores or commas between the words,
+are all read the same: dusk-pine-echo-gust-42 works. Without a passphrase
+on the command line, download reads AIRPIPE_PASSPHRASE, or asks for it on
+a terminal, so it need not end up in the shell history.
+
 Flags
+  -o, --out <dir>  Save into this directory (it must exist)
   --stay-open   Keep the connection after the first batch and wait for more
                 (for a sender that also uses --stay-open)
   --no-p2p      Skip the device-to-device connection and receive through the
@@ -20,3 +27,4 @@ Flags for every command
 Examples
   airpipe download DUSK PINE ECHO GUST 42
   airpipe download DUSK PINE ECHO GUST 42 ~/Downloads
+  airpipe download -o ~/Downloads dusk-pine-echo-gust-42
