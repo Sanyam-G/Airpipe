@@ -9,7 +9,10 @@ import (
 )
 
 type Config struct {
-	Port            string
+	Port string
+	// Listen is a full listen address such as "127.0.0.1:8080". Empty means
+	// every interface on Port.
+	Listen          string
 	AllowedOrigins  []string
 	AllowAnyOrigin  bool
 	RateLimitPerMin int
@@ -27,6 +30,7 @@ type Config struct {
 func LoadConfig() Config {
 	c := Config{
 		Port:              getenv("PORT", "8080"),
+		Listen:            strings.TrimSpace(os.Getenv("AIRPIPE_LISTEN")),
 		RateLimitPerMin:   getenvInt("AIRPIPE_RATE_LIMIT_PER_MIN", 60),
 		LogFormat:         getenv("AIRPIPE_LOG_FORMAT", "json"),
 		MaxUploadBytes:    int64(getenvInt("AIRPIPE_MAX_UPLOAD_MB", 500)) << 20,
@@ -52,6 +56,15 @@ func LoadConfig() Config {
 	// A cap below one upload would reject every upload.
 	c.MaxStoreBytes = max(c.MaxStoreBytes, c.MaxUploadBytes)
 	return c
+}
+
+// ListenAddr is the address the relay binds: AIRPIPE_LISTEN when set,
+// otherwise every interface on PORT.
+func (c Config) ListenAddr() string {
+	if c.Listen != "" {
+		return c.Listen
+	}
+	return ":" + c.Port
 }
 
 func NewLogger(format string) *slog.Logger {

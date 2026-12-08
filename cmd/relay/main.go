@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,13 +31,22 @@ func main() {
 	defer s.Shutdown()
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
 		Handler:           s.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	// Listen first so the log line carries the bound address, which matters
+	// when the port is 0.
+	ln, err := net.Listen("tcp", cfg.ListenAddr())
+	if err != nil {
+		log.Error("listen failed", "addr", cfg.ListenAddr(), "err", err)
+		s.Shutdown()
+		os.Exit(1)
+	}
+
 	go func() {
 		log.Info("relay starting",
+			"addr", ln.Addr().String(),
 			"port", cfg.Port,
 			"version", buildVersion,
 			"allowed_origins", cfg.AllowedOrigins,
@@ -45,8 +55,8 @@ func main() {
 			"max_upload_bytes", cfg.MaxUploadBytes,
 			"file_expiry", cfg.FileExpiry.String(),
 		)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("listen failed", "err", err)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("serve failed", "err", err)
 			os.Exit(1)
 		}
 	}()

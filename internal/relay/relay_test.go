@@ -472,6 +472,17 @@ func TestConfigEnvOverrides(t *testing.T) {
 	}
 }
 
+func TestConfigListenAddr(t *testing.T) {
+	t.Setenv("PORT", "9000")
+	if got := LoadConfig().ListenAddr(); got != ":9000" {
+		t.Fatalf("ListenAddr = %q, want every interface on PORT", got)
+	}
+	t.Setenv("AIRPIPE_LISTEN", "127.0.0.1:0")
+	if got := LoadConfig().ListenAddr(); got != "127.0.0.1:0" {
+		t.Fatalf("ListenAddr = %q, want AIRPIPE_LISTEN", got)
+	}
+}
+
 func TestConfigBadEnvFallsBack(t *testing.T) {
 	t.Setenv("AIRPIPE_MAX_UPLOAD_MB", "not-a-number")
 	t.Setenv("AIRPIPE_FILE_EXPIRY", "-5m")
