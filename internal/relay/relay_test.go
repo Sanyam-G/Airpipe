@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,9 +122,20 @@ func TestRoomAddClientLimit(t *testing.T) {
 	}
 	defer conn3.Close()
 
-	_, _, err = conn3.ReadMessage()
-	if err == nil {
-		t.Fatal("third client should have been rejected")
+	// The relay places a client in its room after the upgrade, so the second
+	// and third dials can be placed in either order: exactly one of them is
+	// closed by the relay, and the other stays open with nothing to read.
+	closed := 0
+	for _, c := range []*websocket.Conn{conn2, conn3} {
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, _, err := c.ReadMessage()
+		var ne net.Error
+		if err != nil && !(errors.As(err, &ne) && ne.Timeout()) {
+			closed++
+		}
+	}
+	if closed != 1 {
+		t.Fatalf("%d of the second and third clients were rejected, want 1", closed)
 	}
 }
 
