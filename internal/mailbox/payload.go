@@ -2,7 +2,6 @@
 package mailbox
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -23,64 +22,117 @@ type Entry struct {
 
 var ErrInvalidPayload = errors.New("mailbox: invalid decrypted payload")
 
-// EncodeV1 is the legacy mailbox layout: fnLen BE32 | UTF-8 name | raw contents.
-func EncodeV1(filename string, content []byte) ([]byte, error) {
-	fn := []byte(filename)
-	if len(fn) < 1 || len(fn) > MaxFilenameLen {
-		return nil, fmt.Errorf("mailbox: invalid filename %q", filename)
+// File names one file and its size before its content is read.
+type File struct {
+	Name string
+	Size int64
+}
+
+// PlainSize is the length of the plaintext Pack produces for files: the
+// legacy single-file layout, or an AMB2 bundle when bundle is set. It fails
+// for the same inputs the encoders reject, so a caller can check sizes before
+// reading anything.
+func PlainSize(files []File, bundle bool) (int64, error) {
+	if len(files) == 0 {
+		return 0, fmt.Errorf("mailbox: no entries")
 	}
-	if int64(len(content)) > MaxFilePayload {
-		return nil, fmt.Errorf("mailbox: file too large")
+	if !bundle && len(files) != 1 {
+		return 0, fmt.Errorf("mailbox: the single-file layout holds one file, got %d", len(files))
 	}
-	buf := bytes.Buffer{}
-	if err := binary.Write(&buf, binary.BigEndian, uint32(len(fn))); err != nil {
+	if len(files) > MaxFilesPerSend {
+		return 0, fmt.Errorf("mailbox: at most %d files", MaxFilesPerSend)
+	}
+	var total, content int64
+	if bundle {
+		total = int64(len(magicAMB2)) + 4
+	}
+	for _, f := range files {
+		if len(f.Name) < 1 || len(f.Name) > MaxFilenameLen {
+			return 0, fmt.Errorf("mailbox: invalid filename %q", f.Name)
+		}
+		if f.Size < 0 || f.Size > MaxFilePayload {
+			return 0, fmt.Errorf("mailbox: file too large: %s", f.Name)
+		}
+		content += f.Size
+		if content > MaxFilePayload {
+			return 0, fmt.Errorf("mailbox: combined size too large")
+		}
+		total += 4 + int64(len(f.Name)) + f.Size
+		if bundle {
+			total += 8
+		}
+	}
+	return total, nil
+}
+
+// Pack builds the plaintext in one buffer of its final size. fill is called
+// once per file, in order, with the part of the buffer that file's content
+// occupies, so content can be read from disk straight into place.
+func Pack(files []File, bundle bool, fill func(i int, dst []byte) error) ([]byte, error) {
+	total, err := PlainSize(files, bundle)
+	if err != nil {
 		return nil, err
 	}
-	buf.Write(fn)
-	buf.Write(content)
-	return buf.Bytes(), nil
+	buf := make([]byte, total)
+	off := 0
+	if bundle {
+		off += copy(buf, magicAMB2)
+		binary.BigEndian.PutUint32(buf[off:], uint32(len(files)))
+		off += 4
+	}
+	for i, f := range files {
+		binary.BigEndian.PutUint32(buf[off:], uint32(len(f.Name)))
+		off += 4
+		off += copy(buf[off:], f.Name)
+		if bundle {
+			binary.BigEndian.PutUint64(buf[off:], uint64(f.Size))
+			off += 8
+		}
+		end := off + int(f.Size)
+		if err := fill(i, buf[off:end:end]); err != nil {
+			return nil, err
+		}
+		off = end
+	}
+	return buf, nil
+}
+
+// EncodeV1 is the legacy mailbox layout: fnLen BE32 | UTF-8 name | raw contents.
+func EncodeV1(filename string, content []byte) ([]byte, error) {
+	return Pack([]File{{Name: filename, Size: int64(len(content))}}, false, func(_ int, dst []byte) error {
+		copy(dst, content)
+		return nil
+	})
 }
 
 // EncodeAMB2 bundles multiple entries as one plaintext before Encrypt.
 func EncodeAMB2(entries []Entry) ([]byte, error) {
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("mailbox: no entries")
+	files := make([]File, len(entries))
+	for i, e := range entries {
+		files[i] = File{Name: e.Name, Size: int64(len(e.Content))}
 	}
-	if len(entries) > MaxFilesPerSend {
-		return nil, fmt.Errorf("mailbox: at most %d files", MaxFilesPerSend)
-	}
-	var buf bytes.Buffer
-	buf.WriteString(magicAMB2)
-	if err := binary.Write(&buf, binary.BigEndian, uint32(len(entries))); err != nil {
-		return nil, err
-	}
-	var totalPayload int64
-	for _, e := range entries {
-		fn := []byte(e.Name)
-		if len(fn) < 1 || len(fn) > MaxFilenameLen {
-			return nil, fmt.Errorf("mailbox: invalid filename %q", e.Name)
-		}
-		if int64(len(e.Content)) > MaxFilePayload {
-			return nil, fmt.Errorf("mailbox: file too large: %s", e.Name)
-		}
-		totalPayload += int64(len(e.Content))
-		if totalPayload > MaxFilePayload {
-			return nil, fmt.Errorf("mailbox: combined size too large")
-		}
-		if err := binary.Write(&buf, binary.BigEndian, uint32(len(fn))); err != nil {
-			return nil, err
-		}
-		buf.Write(fn)
-		if err := binary.Write(&buf, binary.BigEndian, uint64(len(e.Content))); err != nil {
-			return nil, err
-		}
-		buf.Write(e.Content)
-	}
-	return buf.Bytes(), nil
+	return Pack(files, true, func(i int, dst []byte) error {
+		copy(dst, entries[i].Content)
+		return nil
+	})
 }
 
-// Decode returns one entry for legacy payloads or all entries for AMB2.
+// Decode returns one entry for legacy payloads or all entries for AMB2. The
+// contents are copies.
 func Decode(decryptedPlaintext []byte) ([]Entry, error) {
+	entries, err := DecodeView(decryptedPlaintext)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		entries[i].Content = append([]byte(nil), entries[i].Content...)
+	}
+	return entries, nil
+}
+
+// DecodeView is Decode without the copies: each Content is a slice of
+// decryptedPlaintext, which the caller must leave alone while it is in use.
+func DecodeView(decryptedPlaintext []byte) ([]Entry, error) {
 	if len(decryptedPlaintext) < 4 {
 		return nil, ErrInvalidPayload
 	}
@@ -116,7 +168,7 @@ func decodeAMB2(rest []byte) ([]Entry, error) {
 		if payloadLen < 0 || len(rest) < payloadLen {
 			return nil, ErrInvalidPayload
 		}
-		content := append([]byte(nil), rest[:payloadLen]...)
+		content := rest[:payloadLen:payloadLen]
 		rest = rest[payloadLen:]
 		out = append(out, Entry{Name: name, Content: content})
 	}
@@ -136,5 +188,5 @@ func decodeLegacyV1(plaintext []byte) ([]Entry, error) {
 	}
 	name := string(plaintext[4 : 4+fnLen])
 	content := plaintext[4+fnLen:]
-	return []Entry{{Name: name, Content: append([]byte(nil), content...)}}, nil
+	return []Entry{{Name: name, Content: content}}, nil
 }

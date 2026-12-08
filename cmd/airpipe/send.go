@@ -2,8 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +37,8 @@ func cmdSend(relay string, args []string) error {
 	}
 
 	anyDir := false
-	for _, f := range files {
+	sizes := make([]int64, len(files))
+	for i, f := range files {
 		info, err := os.Stat(f)
 		if err != nil {
 			return fmt.Errorf("not found: %s", f)
@@ -42,38 +46,63 @@ func cmdSend(relay string, args []string) error {
 		if info.IsDir() {
 			anyDir = true
 		}
+		sizes[i] = info.Size()
 	}
-	if err := checkRelay(relay); err != nil {
-		return err
-	}
-	resolvedMode, err := resolveMode(*mode)
+
+	// Key derivation takes about as long as the relay check; run both at once.
+	phrase := passphrase.Generate()
+	derived := make(chan passphrase.Secrets, 1)
+	go func() { derived <- passphrase.Derive(phrase) }()
+
+	info, err := checkRelay(relay)
 	if err != nil {
 		return err
 	}
+	resolvedMode, err := resolveMode(*mode, info)
+	if err != nil {
+		return err
+	}
+	if *stayOpen && resolvedMode != "p2p" {
+		return fmt.Errorf("--stay-open is only supported in p2p mode (--mode p2p)")
+	}
 
-	mailboxMultiNative := resolvedMode == "mailbox" && !anyDir && len(files) > 1
+	// More loose files than one bundle holds travel as a zip.
+	mailboxMultiNative := resolvedMode == "mailbox" && !anyDir && len(files) > 1 && len(files) <= mailbox.MaxFilesPerSend
 	needsZip := anyDir || (len(files) > 1 && !mailboxMultiNative)
+
+	// Mailbox uploads have a size cap: check it before reading anything.
+	var mailboxItems []mailbox.File
+	if resolvedMode == "mailbox" && !needsZip {
+		var total int64
+		for i, f := range files {
+			mailboxItems = append(mailboxItems, mailbox.File{Name: filepath.Base(f), Size: sizes[i]})
+			total += sizes[i]
+		}
+		what := filepath.Base(files[0])
+		if len(files) > 1 {
+			what = fmt.Sprintf("these %d files", len(files))
+		}
+		if err := checkMailboxFits(what, mailboxItems, mailboxMultiNative, total, info); err != nil {
+			return err
+		}
+	}
 
 	var uploadPath, filename string
 	var p2pNative []string
-	var mailboxNative []string
 
 	if resolvedMode == "p2p" && !anyDir {
 		p2pNative = files
 		banner("send")
-		for _, f := range files {
-			stat, _ := os.Stat(f)
-			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(stat.Size()), colorReset)
+		for i, f := range files {
+			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
 		}
 		if len(files) > 1 {
 			fmt.Println()
 		}
 	} else if mailboxMultiNative {
-		mailboxNative = files
 		banner("send")
-		for _, f := range files {
-			stat, _ := os.Stat(f)
-			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(stat.Size()), colorReset)
+		for i, f := range files {
+			fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filepath.Base(f), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
 		}
 		fmt.Printf("\n  %smailbox%s packing %d files…\n\n", colorDim, colorReset, len(files))
 	} else if needsZip {
@@ -86,24 +115,27 @@ func cmdSend(relay string, args []string) error {
 		defer os.Remove(zipPath)
 		uploadPath = zipPath
 		filename = archiveName(files)
-		stat, _ := os.Stat(zipPath)
+		stat, err := os.Stat(zipPath)
+		if err != nil {
+			return fmt.Errorf("zip failed: %w", err)
+		}
 		fmt.Printf("\r  Zipped %d items %s✓%s  %s(%s → %s)%s\n", len(files), colorGreen, colorReset, colorDim, filename, fmtBytes(stat.Size()), colorReset)
+		if resolvedMode == "mailbox" {
+			mailboxItems = []mailbox.File{{Name: filename, Size: stat.Size()}}
+			if err := checkMailboxFits(filename, mailboxItems, false, stat.Size(), info); err != nil {
+				return err
+			}
+		}
 	} else {
 		uploadPath = files[0]
 		filename = filepath.Base(files[0])
-		stat, _ := os.Stat(uploadPath)
 		banner("send")
-		fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filename, colorReset, colorDim, fmtBytes(stat.Size()), colorReset)
+		fmt.Printf("  %s%s%s  %s%s%s\n", colorBold, filename, colorReset, colorDim, fmtBytes(sizes[0]), colorReset)
 	}
 
-	phrase := passphrase.Generate()
-	secrets := passphrase.Derive(phrase)
+	secrets := <-derived
 	derivedToken := secrets.Token
 	derivedKey := secrets.Key[:]
-
-	if *stayOpen && resolvedMode != "p2p" {
-		return fmt.Errorf("--stay-open is only supported in p2p mode (--mode p2p)")
-	}
 
 	httpRelay := toHTTP(relay)
 	wsRelay := toWS(relay)
@@ -115,10 +147,11 @@ func cmdSend(relay string, args []string) error {
 		}
 		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts)
 	case "mailbox":
-		if len(mailboxNative) > 0 {
-			return sendMailboxNative(httpRelay, mailboxNative, phrase, derivedToken, derivedKey)
+		paths := files
+		if !mailboxMultiNative {
+			paths = []string{uploadPath}
 		}
-		return sendMailbox(httpRelay, uploadPath, filename, phrase, derivedToken, derivedKey)
+		return sendMailbox(context.Background(), httpRelay, paths, mailboxItems, mailboxMultiNative, phrase, derivedToken, derivedKey, info)
 	}
 	return fmt.Errorf("invalid mode: %s", resolvedMode)
 }
@@ -134,7 +167,7 @@ func archiveName(paths []string) string {
 	return fmt.Sprintf("airpipe-%d-items.zip", len(paths))
 }
 
-func resolveMode(flagVal string) (string, error) {
+func resolveMode(flagVal string, info relayInfo) (string, error) {
 	if flagVal == "p2p" || flagVal == "mailbox" {
 		return flagVal, nil
 	}
@@ -147,7 +180,7 @@ func resolveMode(flagVal string) (string, error) {
 	}
 	fmt.Printf("\n  Mode?\n")
 	fmt.Printf("    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", colorBrand, colorReset)
-	fmt.Printf("    %s[2]%s Mailbox   Relay holds it ~10 min, receiver picks up later\n", colorBrand, colorReset)
+	fmt.Printf("    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", colorBrand, colorReset, info.expiryText(), fmtLimit(info.uploadLimit()))
 	fmt.Printf("  Choose %s[1]%s: ", colorBrand, colorReset)
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	fmt.Println()
@@ -160,68 +193,57 @@ func resolveMode(flagVal string) (string, error) {
 	return "", fmt.Errorf("invalid choice: %s", line)
 }
 
-func sendMailbox(httpRelay, uploadPath, filename, phrase, derivedToken string, derivedKey []byte) error {
-	fmt.Print("  Encrypting...")
-	plaintext, err := os.ReadFile(uploadPath)
-	if err != nil {
-		return fmt.Errorf("read failed: %w", err)
-	}
-
-	payload, err := mailbox.EncodeV1(filename, plaintext)
-	if err != nil {
-		return err
-	}
-
-	ciphertext, err := crypto.Encrypt(payload, derivedKey)
-	if err != nil {
-		return fmt.Errorf("encryption failed: %w", err)
-	}
-
-	fmt.Printf("\r  Encrypted %s✓%s\n", colorGreen, colorReset)
-	fmt.Print("  Uploading...\n\n")
-
-	token, err := uploadEncrypted(httpRelay, ciphertext, derivedToken)
-	if err != nil {
-		return err
-	}
-
-	displayPassphrase(phrase, httpRelay, token, derivedKey)
-	fmt.Printf("  %sE2E encrypted. Expires in 10 minutes.%s\n\n", colorDim, colorReset)
-	return nil
-}
-
-func sendMailboxNative(httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte) error {
-	if len(paths) == 0 {
+// sendMailbox encrypts the files and stores them on the relay. Two copies of
+// the data are held: the plaintext layout, read from disk straight into
+// place, and the sealed output.
+func sendMailbox(ctx context.Context, httpRelay string, paths []string, items []mailbox.File, bundle bool, phrase, derivedToken string, derivedKey []byte, info relayInfo) error {
+	if len(paths) == 0 || len(paths) != len(items) {
 		return fmt.Errorf("nothing to send")
 	}
 	fmt.Print("  Encrypting...")
-	entries := make([]mailbox.Entry, 0, len(paths))
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", p, err)
-		}
-		entries = append(entries, mailbox.Entry{Name: filepath.Base(p), Content: raw})
-	}
-	plaintext, err := mailbox.EncodeAMB2(entries)
+	plaintext, err := mailbox.Pack(items, bundle, func(i int, dst []byte) error {
+		return readExactly(paths[i], dst)
+	})
 	if err != nil {
-		return fmt.Errorf("pack files: %w", err)
+		return err
 	}
 	ciphertext, err := crypto.Encrypt(plaintext, derivedKey)
 	if err != nil {
 		return fmt.Errorf("encryption failed: %w", err)
 	}
+	plaintext = nil // let the collector take it back before the upload
 
 	fmt.Printf("\r  Encrypted %s✓%s\n", colorGreen, colorReset)
 	fmt.Print("  Uploading...\n\n")
 
-	token, err := uploadEncrypted(httpRelay, ciphertext, derivedToken)
+	token, err := uploadEncrypted(ctx, httpRelay, ciphertext, derivedToken, info)
 	if err != nil {
 		return err
 	}
 
 	displayPassphrase(phrase, httpRelay, token, derivedKey)
-	fmt.Printf("  %sE2E encrypted. Expires in 10 minutes.%s\n\n", colorDim, colorReset)
+	fmt.Printf("  %sE2E encrypted. Expires in %s.%s\n\n", colorDim, info.expiryText(), colorReset)
+	return nil
+}
+
+// readExactly fills dst from the file at path and fails when the file is not
+// exactly that long any more (it changed after its size was taken).
+func readExactly(path string, dst []byte) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("read failed: %w", err)
+	}
+	defer f.Close()
+	if _, err := io.ReadFull(f, dst); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return fmt.Errorf("%s changed while it was being read", filepath.Base(path))
+		}
+		return fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	var one [1]byte
+	if n, _ := f.Read(one[:]); n != 0 {
+		return fmt.Errorf("%s changed while it was being read", filepath.Base(path))
+	}
 	return nil
 }
 

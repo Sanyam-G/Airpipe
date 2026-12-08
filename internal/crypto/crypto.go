@@ -38,20 +38,30 @@ func KeyFromBase64(encoded string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(encoded)
 }
 
+// Overhead is what Encrypt adds to a plaintext: the nonce in front and the
+// authentication tag.
+const Overhead = NonceSize + secretbox.Overhead
+
+// Encrypt returns nonce | secretbox(plaintext) in one buffer of the final size.
 func Encrypt(plaintext, key []byte) ([]byte, error) {
+	return EncryptTo(make([]byte, 0, len(plaintext)+Overhead), plaintext, key)
+}
+
+// EncryptTo appends nonce | secretbox(plaintext) to dst and returns the
+// extended slice. It allocates nothing when dst has Overhead plus
+// len(plaintext) bytes of spare capacity. dst and plaintext must not overlap.
+func EncryptTo(dst, plaintext, key []byte) ([]byte, error) {
 	if len(key) != KeySize {
 		return nil, errors.New("invalid key size")
-	}
-	nonce, err := GenerateNonce()
-	if err != nil {
-		return nil, err
 	}
 	var keyArray [KeySize]byte
 	var nonceArray [NonceSize]byte
 	copy(keyArray[:], key)
-	copy(nonceArray[:], nonce)
-	encrypted := secretbox.Seal(nonce, plaintext, &nonceArray, &keyArray)
-	return encrypted, nil
+	if _, err := io.ReadFull(rand.Reader, nonceArray[:]); err != nil {
+		return nil, err
+	}
+	dst = append(dst, nonceArray[:]...)
+	return secretbox.Seal(dst, plaintext, &nonceArray, &keyArray), nil
 }
 
 func Decrypt(ciphertext, key []byte) ([]byte, error) {

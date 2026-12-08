@@ -96,7 +96,7 @@ func TestCheckRelay(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"version":"vX","protocol_version":%d}`, c.proto)
 		}))
-		err := checkRelay(srv.URL)
+		_, err := checkRelay(srv.URL)
 		srv.Close()
 		if (err == nil) != c.ok {
 			t.Errorf("protocol %d: err = %v, want ok=%v", c.proto, err, c.ok)

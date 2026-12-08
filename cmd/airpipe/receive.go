@@ -14,7 +14,7 @@ func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRelay(relay); err != nil {
+	if _, err := checkRelay(relay); err != nil {
 		return err
 	}
 	phrase := passphrase.Generate()

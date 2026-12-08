@@ -159,3 +159,92 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+// Pack writes the same bytes as the fixtures when the content is filled in
+// place, and PlainSize gives that length before anything is read.
+func TestPackMatchesFixturesAndPlainSize(t *testing.T) {
+	one := []mailbox.File{{Name: fixtureV1Entry.Name, Size: int64(len(fixtureV1Entry.Content))}}
+	got, err := mailbox.Pack(one, false, func(_ int, dst []byte) error {
+		copy(dst, fixtureV1Entry.Content)
+		return nil
+	})
+	if err != nil || !bytes.Equal(got, mustHex(t, fixtureV1Hex)) {
+		t.Fatalf("single layout: %x (%v)", got, err)
+	}
+	if n, err := mailbox.PlainSize(one, false); err != nil || n != int64(len(got)) {
+		t.Fatalf("PlainSize single: %d (%v), want %d", n, err, len(got))
+	}
+
+	var files []mailbox.File
+	for _, e := range fixtureAMB2Entries {
+		files = append(files, mailbox.File{Name: e.Name, Size: int64(len(e.Content))})
+	}
+	got, err = mailbox.Pack(files, true, func(i int, dst []byte) error {
+		if len(dst) != len(fixtureAMB2Entries[i].Content) || cap(dst) != len(dst) {
+			t.Errorf("file %d: dst len %d cap %d", i, len(dst), cap(dst))
+		}
+		copy(dst, fixtureAMB2Entries[i].Content)
+		return nil
+	})
+	if err != nil || !bytes.Equal(got, mustHex(t, fixtureAMB2Hex)) {
+		t.Fatalf("bundle layout: %x (%v)", got, err)
+	}
+	if n, err := mailbox.PlainSize(files, true); err != nil || n != int64(len(got)) {
+		t.Fatalf("PlainSize bundle: %d (%v), want %d", n, err, len(got))
+	}
+}
+
+func TestPlainSizeRejectsWhatTheEncodersReject(t *testing.T) {
+	ok := mailbox.File{Name: "a", Size: 1}
+	many := make([]mailbox.File, mailbox.MaxFilesPerSend+1)
+	for i := range many {
+		many[i] = ok
+	}
+	cases := map[string]struct {
+		files  []mailbox.File
+		bundle bool
+	}{
+		"no files":                {nil, true},
+		"two files, one layout":   {[]mailbox.File{ok, ok}, false},
+		"too many files":          {many, true},
+		"empty name":              {[]mailbox.File{{Name: "", Size: 1}}, false},
+		"long name":               {[]mailbox.File{{Name: strings.Repeat("n", mailbox.MaxFilenameLen+1), Size: 1}}, false},
+		"negative size":           {[]mailbox.File{{Name: "a", Size: -1}}, false},
+		"file over the limit":     {[]mailbox.File{{Name: "a", Size: mailbox.MaxFilePayload + 1}}, false},
+		"combined over the limit": {[]mailbox.File{{Name: "a", Size: mailbox.MaxFilePayload}, ok}, true},
+	}
+	for name, c := range cases {
+		if _, err := mailbox.PlainSize(c.files, c.bundle); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := mailbox.PlainSize([]mailbox.File{{Name: "a", Size: mailbox.MaxFilePayload}}, false); err != nil {
+		t.Errorf("a file of exactly the limit: %v", err)
+	}
+}
+
+// DecodeView returns slices of its input; Decode returns copies.
+func TestDecodeViewSharesTheInput(t *testing.T) {
+	raw := mustHex(t, fixtureAMB2Hex)
+	views, err := mailbox.DecodeView(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, err := mailbox.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range raw {
+		raw[i] = 'Z'
+	}
+	if string(views[0].Content) != "ZZZZZ" {
+		t.Fatalf("view did not follow the input: %q", views[0].Content)
+	}
+	if string(copies[0].Content) != "hello" {
+		t.Fatalf("copy followed the input: %q", copies[0].Content)
+	}
+	// A view cannot grow into the bytes of the next entry.
+	if cap(views[0].Content) != len(views[0].Content) {
+		t.Fatalf("view capacity %d exceeds its length %d", cap(views[0].Content), len(views[0].Content))
+	}
+}

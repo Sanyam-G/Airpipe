@@ -3,6 +3,8 @@ package crypto
 import (
 	"bytes"
 	"testing"
+
+	"golang.org/x/crypto/nacl/secretbox"
 )
 
 func TestGenerateKey(t *testing.T) {
@@ -129,5 +131,48 @@ func TestEncryptNondeterministic(t *testing.T) {
 
 	if bytes.Equal(ct1, ct2) {
 		t.Fatal("encrypting same plaintext should produce different ciphertexts (random nonce)")
+	}
+}
+
+// EncryptTo is the same secretbox call as before: nonce in front, and the
+// rest opens with secretbox.Open under that nonce.
+func TestEncryptToOpensWithSecretbox(t *testing.T) {
+	key, _ := GenerateKey()
+	plaintext := bytes.Repeat([]byte("mailbox payload "), 5000)
+
+	dst := make([]byte, 0, len(plaintext)+Overhead)
+	sealed, err := EncryptTo(dst, plaintext, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sealed) != len(plaintext)+Overhead {
+		t.Fatalf("sealed length %d, want %d", len(sealed), len(plaintext)+Overhead)
+	}
+	if &sealed[0] != &dst[:1][0] {
+		t.Fatal("EncryptTo allocated although dst had room")
+	}
+	var k [KeySize]byte
+	var n [NonceSize]byte
+	copy(k[:], key)
+	copy(n[:], sealed[:NonceSize])
+	opened, ok := secretbox.Open(nil, sealed[NonceSize:], &n, &k)
+	if !ok || !bytes.Equal(opened, plaintext) {
+		t.Fatal("secretbox.Open did not return the plaintext")
+	}
+	// Encrypt and EncryptTo are read by the same Decrypt.
+	viaEncrypt, _ := Encrypt(plaintext, key)
+	for _, c := range [][]byte{sealed, viaEncrypt} {
+		got, err := Decrypt(c, key)
+		if err != nil || !bytes.Equal(got, plaintext) {
+			t.Fatalf("Decrypt: %v", err)
+		}
+	}
+	// Appending keeps what dst already held.
+	withPrefix, err := EncryptTo([]byte("head"), []byte("x"), key)
+	if err != nil || string(withPrefix[:4]) != "head" || len(withPrefix) != 4+1+Overhead {
+		t.Fatalf("append: %q %v", withPrefix, err)
+	}
+	if _, err := EncryptTo(nil, plaintext, key[:5]); err == nil {
+		t.Fatal("short key accepted")
 	}
 }

@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -31,11 +31,15 @@ func cmdDownload(relay string, args []string) error {
 		}
 	}
 
-	if err := checkRelay(relay); err != nil {
+	// Key derivation takes about as long as the relay check; run both at once.
+	phrase := strings.Join(phraseArgs, " ")
+	derived := make(chan passphrase.Secrets, 1)
+	go func() { derived <- passphrase.Derive(phrase) }()
+	info, err := checkRelay(relay)
+	if err != nil {
 		return err
 	}
-	phrase := strings.Join(phraseArgs, " ")
-	secrets := passphrase.Derive(phrase)
+	secrets := <-derived
 	derivedToken := secrets.Token
 	derivedKey := secrets.Key
 
@@ -103,18 +107,10 @@ func cmdDownload(relay string, args []string) error {
 
 	// pull the ciphertext blob
 	fmt.Print("\r  Fetching...   ")
-	getResp, err := http.Get(httpRelay + "/raw/" + derivedToken)
+	ciphertext, err := fetchMailbox(context.Background(), httpRelay, derivedToken, info)
 	if err != nil {
-		return fmt.Errorf("fetch failed: %w", err)
-	}
-	defer getResp.Body.Close()
-	if getResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("server error: %d", getResp.StatusCode)
-	}
-
-	ciphertext, err := io.ReadAll(getResp.Body)
-	if err != nil {
-		return fmt.Errorf("download failed: %w", err)
+		fmt.Println()
+		return err
 	}
 	fmt.Printf("\r  Fetched %s✓%s  %s(%s)%s\n", colorGreen, colorReset, colorDim, fmtBytes(int64(len(ciphertext))), colorReset)
 
@@ -123,9 +119,11 @@ func cmdDownload(relay string, args []string) error {
 	if err != nil {
 		return fmt.Errorf("decryption failed (wrong passphrase?): %w", err)
 	}
+	ciphertext = nil // let the collector take it back before the files are written
 	fmt.Printf("\r  Decrypted %s✓%s\n", colorGreen, colorReset)
 
-	entries, err := mailbox.Decode(plaintext)
+	// Entries are slices of plaintext, written out without another copy.
+	entries, err := mailbox.DecodeView(plaintext)
 	if err != nil {
 		return fmt.Errorf("invalid mailbox payload: %w", err)
 	}
