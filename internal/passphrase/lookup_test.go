@@ -38,3 +38,14 @@ func TestClosest(t *testing.T) {
 		}
 	}
 }
+
+func TestWordsIsACopy(t *testing.T) {
+	words := Words()
+	if len(words) != len(wordlist) || words[0] != wordlist[0] {
+		t.Fatalf("Words() has %d words", len(words))
+	}
+	words[0] = "CHANGED"
+	if wordlist[0] == "CHANGED" {
+		t.Error("Words() returned the list itself")
+	}
+}

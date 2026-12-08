@@ -10,6 +10,11 @@ var wordSet = func() map[string]struct{} {
 	return set
 }()
 
+// Words returns a copy of the list Generate draws from, in its order.
+func Words() []string {
+	return append([]string(nil), wordlist[:]...)
+}
+
 // IsWord reports whether w, in any case, is one of the words Generate uses.
 func IsWord(w string) bool {
 	_, ok := wordSet[strings.ToUpper(w)]

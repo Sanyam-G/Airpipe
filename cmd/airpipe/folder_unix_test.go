@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -31,12 +32,28 @@ func (p *cliProcess) phrase(t *testing.T) []string {
 	return nil
 }
 
+// stacks asks a process that is still running for its goroutine stacks
+// (SIGQUIT) and returns everything it printed, so a stalled transfer in a
+// test log shows where each side was waiting.
+func (p *cliProcess) stacks() string {
+	select {
+	case <-p.exited:
+	default:
+		p.cmd.Process.Signal(syscall.SIGQUIT)
+		select {
+		case <-p.exited:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	return p.out.String()
+}
+
 func (p *cliProcess) waitExit(t *testing.T) int {
 	t.Helper()
 	select {
 	case <-p.exited:
 	case <-time.After(30 * time.Second):
-		t.Fatalf("still running after 30 s:\n%s", p.out.String())
+		t.Fatalf("still running after 30 s:\n%s", p.stacks())
 	}
 	return p.cmd.ProcessState.ExitCode()
 }
@@ -69,6 +86,11 @@ func TestFolderOnTheLivePathArrivesUnderItsName(t *testing.T) {
 
 			dest := t.TempDir()
 			receiver := startCLI(t, srv.URL, append(append([]string{"download"}, words...), dest)...)
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("sender output:\n%s", sender.stacks())
+				}
+			})
 			if code := receiver.waitExit(t); code != 0 {
 				t.Fatalf("receiver exit %d:\n%s", code, receiver.out.String())
 			}
