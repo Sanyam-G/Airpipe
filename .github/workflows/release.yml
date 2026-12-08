@@ -1,31 +1,50 @@
 name: Release
 
+# A push to main builds and pushes the relay image. A tag v* also builds the
+# CLI for six targets and publishes them as one release. Nothing is pushed or
+# published before the CI workflow passed for the same commit.
+# docs/release-process.md describes the steps and how to verify a release.
 on:
   push:
     branches: [main]
     tags: ["v*"]
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+env:
+  GO_VERSION: "1.27.x"
+  IMAGE: ghcr.io/sanyam-g/airpipe-relay
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
   docker:
+    name: relay image
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     # One image build at a time. A main build that started before its tag
     # existed then can't push :latest after the tag build; one that waits
     # behind the tag build describes the commit as the tag anyway.
     concurrency: relay-image
+    outputs:
+      version: ${{ steps.tags.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -34,19 +53,50 @@ jobs:
       - name: Compute image tags and version
         id: tags
         run: |
-          tags="ghcr.io/sanyam-g/airpipe-relay:latest"
+          # :latest moves with every build; :sha-<commit> never moves, so a
+          # deployment can be pinned to it or rolled back to it.
+          tags="${IMAGE}:latest,${IMAGE}:sha-${GITHUB_SHA::7}"
           # Tag name, or e.g. v4.4.0-3-gabc1234 on main. A main build of a
           # tagged commit gets the tag too, so the two :latest pushes agree.
           version="$(git describe --tags --always)"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             version="${GITHUB_REF#refs/tags/}"
-            tags="${tags},ghcr.io/sanyam-g/airpipe-relay:${version}"
+            tags="${tags},${IMAGE}:${version}"
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      - name: Build the amd64 image for a trial run
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          platforms: linux/amd64
+          tags: airpipe-relay:candidate
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+
+      - name: Start it and wait for /health to report this version
+        env:
+          WANT: ${{ steps.tags.outputs.version }}
+        run: |
+          docker run -d --name candidate -p 127.0.0.1:8080:8080 airpipe-relay:candidate
+          for _ in $(seq 1 30); do
+            got="$(curl -fsS -m 5 http://127.0.0.1:8080/health | jq -r '.version // empty' || true)"
+            if [ "$got" = "$WANT" ]; then
+              echo "the image answers /health as $got"
+              docker rm -f candidate
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the image did not report version $WANT on /health (last answer: ${got:-none})"
+          docker logs candidate
+          docker rm -f candidate
+          exit 1
+
       - name: Build and push relay image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -56,39 +106,100 @@ jobs:
             VERSION=${{ steps.tags.outputs.version }}
 
   binaries:
+    name: CLI binaries and the release
     if: startsWith(github.ref, 'refs/tags/')
+    needs: ci
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-            ext: .exe
-          - goos: windows
-            goarch: arm64
-            ext: .exe
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.25"
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
-      - name: Build CLI
+      - name: Build the six targets
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
-        run: go build -ldflags "-X main.buildVersion=${GITHUB_REF_NAME}" -o airpipe-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./cmd/airpipe
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = windows ]; then ext=".exe"; fi
+            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.buildVersion=${TAG}" \
+              -o "dist/airpipe-${os}-${arch}${ext}" ./cmd/airpipe
+          done
+          ls -l dist
 
-      - name: Upload release binary
-        uses: softprops/action-gh-release@v2
+      - name: Run the linux/amd64 binary
+        run: |
+          out="$(./dist/airpipe-linux-amd64 version)"
+          echo "$out"
+          case "$out" in
+            "airpipe ${TAG} "*) ;;
+            *) echo "the binary does not report ${TAG}"; exit 1 ;;
+          esac
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum airpipe-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest where the binaries were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          files: airpipe-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          subject-path: |
+            dist/airpipe-*
+            dist/SHA256SUMS
+
+      - name: Publish the release with every file at once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release stays a draft until all seven files are on it, so
+          # "latest release" never names one that lacks a binary. A release
+          # that already exists for the tag (notes written by hand) gets the
+          # files and keeps the state it was left in.
+          created=no
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes
+            created=yes
+          fi
+          gh release upload "$TAG" dist/airpipe-* dist/SHA256SUMS --clobber
+          if [ "$created" = yes ]; then
+            gh release edit "$TAG" --draft=false
+          fi
+
+  verify-deploy:
+    name: the deployed relay runs this version
+    # Runs only when the repository variable RELAY_HEALTH_URL is set, for
+    # example to https://relay.example.com/health.
+    if: ${{ vars.RELAY_HEALTH_URL != '' }}
+    needs: docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for /health to report the new version
+        env:
+          URL: ${{ vars.RELAY_HEALTH_URL }}
+          WANT: ${{ needs.docker.outputs.version }}
+        run: |
+          deadline=$((SECONDS + 600))
+          got=""
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            got="$(curl -fsS -m 10 "$URL" | jq -r '.version // empty' || true)"
+            if [ "$got" = "$WANT" ]; then
+              echo "$URL reports $got"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "$URL did not report $WANT within 10 minutes (last answer: ${got:-none})"
+          exit 1
