@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,6 +41,12 @@ type Sender struct {
 	// the room during a direct-connection session.
 	receiverLeft atomic.Bool
 }
+
+// wireError marks a failure to send, as opposed to a failure to read the
+// local file.
+type wireError struct{ error }
+
+func (e wireError) Unwrap() error { return e.error }
 
 func isClosed(peer *p2p.Peer) bool {
 	select {
@@ -270,7 +277,10 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 		}
 		if streamErr := s.streamFile(sendWire, item, wrap); streamErr != nil {
 			if s.transport == senderTransportP2P && s.peer != nil {
-				if s.receiverLeft.Load() {
+				var wire wireError
+				if s.receiverLeft.Load() || errors.As(streamErr, &wire) {
+					// The direct connection stopped taking data in the
+					// middle of a file: the receiver closed it or is gone.
 					// Nobody is there to drain to.
 					s.peer.Discard()
 					streamErr = ErrReceiverLeft
@@ -350,7 +360,7 @@ func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn f
 		return err
 	}
 	if err := s.writeEncrypted(sendWire, metaMsg); err != nil {
-		return fmt.Errorf("send metadata: %w", err)
+		return wireError{fmt.Errorf("send metadata: %w", err)}
 	}
 
 	buf := make([]byte, ChunkSize)
@@ -359,7 +369,7 @@ func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn f
 		n, readErr := file.Read(buf)
 		if n > 0 {
 			if err := s.writeEncrypted(sendWire, NewChunkMessage(buf[:n])); err != nil {
-				return fmt.Errorf("send chunk: %w", err)
+				return wireError{fmt.Errorf("send chunk: %w", err)}
 			}
 			bytesSent += int64(n)
 			if progressFn != nil {
@@ -375,7 +385,7 @@ func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn f
 	}
 
 	if err := s.writeEncrypted(sendWire, NewCompleteMessage()); err != nil {
-		return fmt.Errorf("send complete: %w", err)
+		return wireError{fmt.Errorf("send complete: %w", err)}
 	}
 	return nil
 }

@@ -424,3 +424,28 @@ func TestSenderReportsSuccessWhenTheReceiverFinishesAndCloses(t *testing.T) {
 		}
 	}
 }
+
+// The receiver closes the direct connection in the middle of a file (it could
+// not write, or it was interrupted) before the relay has reported anything.
+// The sender names the receiver instead of printing the transport's error.
+func TestSenderNamesTheReceiverWhenTheDirectConnectionCloses(t *testing.T) {
+	wsURL, _ := startRealRelay(t)
+	key, _ := crypto.GenerateKey()
+	path, _ := randomFile(t, 20<<20)
+
+	_, result := startSender(t, wsURL, key, path)
+	h := dialHandReceiver(t, wsURL, key)
+	for i := 0; i < 4; i++ {
+		<-h.peer.Messages()
+	}
+	h.peer.Close() // the websocket stays open
+
+	select {
+	case res := <-result:
+		if !errors.Is(res.err, transfer.ErrReceiverLeft) {
+			t.Fatalf("send error = %v, want ErrReceiverLeft", res.err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("sender still sending 20 s after the receiver closed the connection")
+	}
+}
