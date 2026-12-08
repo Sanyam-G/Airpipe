@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -77,3 +78,10 @@ func runCLI(t *testing.T, env map[string]string, stdin string, args ...string) r
 	code := run(context.Background(), args, strings.NewReader(stdin), &out, &errw, envFrom(env))
 	return result{code, out.String(), errw.String()}
 }
+
+// ansi matches the colour codes; phraseLine finds the passphrase on a ready
+// screen.
+var (
+	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	phraseLine = regexp.MustCompile(`airpipe download ([A-Z]+ [A-Z]+ [A-Z]+ [A-Z]+ [0-9]{2})`)
+)

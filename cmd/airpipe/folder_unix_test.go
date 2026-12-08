@@ -7,16 +7,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
-
-var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-
-var phraseLine = regexp.MustCompile(`airpipe download ([A-Z]+ [A-Z]+ [A-Z]+ [A-Z]+ [0-9]{2})`)
 
 func (p *cliProcess) phrase(t *testing.T) []string {
 	t.Helper()
