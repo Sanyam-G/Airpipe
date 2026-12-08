@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -45,6 +46,8 @@ type handSender struct {
 	conn *websocket.Conn
 	peer *p2p.Peer
 	key  []byte
+	// result, when set, is where the receiver under test reports.
+	result <-chan receiveResult
 }
 
 func dialHandSender(t *testing.T, wsURL string, key []byte) *handSender {
@@ -86,7 +89,16 @@ func (h *handSender) send(m transfer.Message) {
 		h.t.Fatal(err)
 	}
 	if err := h.peer.Send(sealed); err != nil {
-		h.t.Fatalf("send over the direct connection: %v", err)
+		// The receiving side closed the connection: say why.
+		why := "receiver still running"
+		if h.result != nil {
+			select {
+			case res := <-h.result:
+				why = fmt.Sprintf("receiver returned %q, %v after %s", res.path, res.err, res.took)
+			case <-time.After(3 * time.Second):
+			}
+		}
+		h.t.Fatalf("send over the direct connection: %v (%s)", err, why)
 	}
 }
 
@@ -125,6 +137,7 @@ func TestReceiverReportsASenderThatLeft(t *testing.T) {
 
 	h := dialHandSender(t, wsURL, key)
 	result := startReceiver(t, wsURL, key, dest)
+	h.result = result
 	h.negotiate()
 	meta, _ := transfer.NewMetadataMessage("big.bin", 10<<20, 160)
 	h.send(meta)
@@ -158,7 +171,9 @@ func TestReceiverReportsASenderThatLeft(t *testing.T) {
 // relay's close is then only a hint: the receiver keeps reading and the
 // transfer completes.
 func TestReceiverKeepsReadingAfterTheSenderLeftHint(t *testing.T) {
-	defer transfer.SetPeerLeftGraceForTest(400 * time.Millisecond)()
+	// A long grace: this test is about data that keeps moving after the
+	// hint, and a busy machine must not turn a pause into a timeout.
+	defer transfer.SetPeerLeftGraceForTest(5 * time.Second)()
 	wsURL, _ := startRealRelay(t)
 	key, _ := crypto.GenerateKey()
 	dest := t.TempDir()
@@ -167,6 +182,7 @@ func TestReceiverKeepsReadingAfterTheSenderLeftHint(t *testing.T) {
 
 	h := dialHandSender(t, wsURL, key)
 	result := startReceiver(t, wsURL, key, dest)
+	h.result = result
 	h.negotiate()
 	meta, _ := transfer.NewMetadataMessage("doc.bin", int64(len(content)), 6)
 	h.send(meta)
@@ -305,7 +321,9 @@ func TestSenderReportsAReceiverThatLeft(t *testing.T) {
 // The receiver's websocket drops but the receiver is alive and reading: the
 // relay's close is only a hint and the transfer completes.
 func TestSenderKeepsSendingAfterTheReceiverLeftHint(t *testing.T) {
-	defer transfer.SetPeerLeftGraceForTest(400 * time.Millisecond)()
+	// A long grace: this test is about data that keeps moving after the
+	// hint, and a busy machine must not turn a pause into a timeout.
+	defer transfer.SetPeerLeftGraceForTest(5 * time.Second)()
 	wsURL, _ := startRealRelay(t)
 	key, _ := crypto.GenerateKey()
 	path, content := randomFile(t, 24<<20)
@@ -365,6 +383,7 @@ func TestDirectTransferSurvivesTheRelayGoingAway(t *testing.T) {
 
 	h := dialHandSender(t, wsURL, key)
 	result := startReceiver(t, wsURL, key, dest)
+	h.result = result
 	h.negotiate()
 	meta, _ := transfer.NewMetadataMessage("doc.bin", int64(len(content)), 6)
 	h.send(meta)

@@ -275,10 +275,22 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 
 	// wait for DC open and P2PReady, returning early causes a gorilla two-reader panic
 	dcOpen, p2pReady := false, false
+	// leftEarly: the relay reported the sender gone after the sender said it
+	// was ready on the direct connection. As during a transfer that is only
+	// a hint (a sender with little to send is done before this side has seen
+	// its own data channel open), so the wait for the channel goes on, for
+	// the grace at most.
+	var leftEarly error
+	var leftGrace <-chan time.Time
 	for {
 		if dcOpen && p2pReady {
 			cancel()
 			<-trickleDone
+			if leftEarly != nil {
+				// The reader has ended; hand its last word to the caller.
+				hint := leftEarly
+				return peer, func() (Message, error) { return Message{}, hint }, stopReader, nil
+			}
 			// The reader stays: its channel is returned so the caller
 			// learns when the relay reports that the sender left.
 			return peer, tailReader(reads), stopReader, nil
@@ -286,12 +298,22 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 		select {
 		case <-openCh:
 			dcOpen = true
+		case <-leftGrace:
+			peer.Discard()
+			stopReader()
+			return nil, nil, nil, ErrSenderLeft
 		case r, ok := <-reads:
 			if !ok {
 				peer.Discard()
 				return nil, nil, nil, fmt.Errorf("signaling channel closed")
 			}
 			if r.err != nil {
+				if p2pReady && isPeerDisconnected(r.err) {
+					leftEarly = r.err
+					leftGrace = time.After(peerLeftGrace)
+					reads = nil // the reader ended with this error
+					continue
+				}
 				peer.Discard()
 				stopReader()
 				return nil, nil, nil, fmt.Errorf("read signal: %w", r.err)
@@ -306,6 +328,11 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 				return nil, tailReader(reads), stopReader, ErrPeerP2PFail
 			}
 		case <-negCtx.Done():
+			if leftEarly != nil {
+				peer.Discard()
+				stopReader()
+				return nil, nil, nil, ErrSenderLeft
+			}
 			// our timer fired before the sender's P2P_FAIL arrived, fall back to ws anyway
 			peer.Discard()
 			return nil, tailReader(reads), stopReader, ErrPeerP2PFail
