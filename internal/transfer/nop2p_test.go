@@ -127,3 +127,54 @@ func TestSenderTimeoutThenRelayPath(t *testing.T) {
 		}
 	}
 }
+
+// The receiver is told the item's name, not the name of the file it is read
+// from: a zipped folder is read from a temporary file.
+func TestSendItemsUsesTheItemName(t *testing.T) {
+	relay := startTestRelay(t)
+	relayURL := "ws" + relay.URL[4:]
+	key, _ := crypto.GenerateKey()
+	src := filepath.Join(t.TempDir(), "airpipe-123456.zip")
+	if err := os.WriteFile(src, []byte("zip bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	destDir := t.TempDir()
+
+	sender := transfer.NewSender(relayURL, "itemname-token", key)
+	sender.P2POptions = transfer.P2POptions{NoP2P: true}
+	if err := sender.ConnectLive(); err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+
+	got := make(chan string, 1)
+	go func() {
+		r := transfer.NewReceiver(relayURL, "itemname-token", key)
+		if err := r.ConnectLive(); err != nil {
+			got <- "connect: " + err.Error()
+			return
+		}
+		defer r.Close()
+		path, err := r.ReceiveFile(destDir, nil)
+		if err != nil {
+			got <- "receive: " + err.Error()
+			return
+		}
+		got <- filepath.Base(path)
+	}()
+
+	if err := sender.WaitForPeer(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.SendItems([]transfer.Item{{Path: src, Name: "photos.zip"}}, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	select {
+	case name := <-got:
+		if name != "photos.zip" {
+			t.Fatalf("received as %q, want photos.zip", name)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("receiver did not finish")
+	}
+}

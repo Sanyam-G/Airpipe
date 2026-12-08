@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
 func TestArchiveName(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		paths []string
 		want  string
@@ -19,7 +25,8 @@ func TestArchiveName(t *testing.T) {
 		{[]string{"photos"}, "photos.zip"},
 		{[]string{"photos/"}, "photos.zip"},
 		{[]string{"/Users/x/docs"}, "docs.zip"},
-		{[]string{"."}, "airpipe-1-items.zip"},
+		{[]string{"."}, filepath.Base(cwd) + ".zip"},
+		{[]string{".."}, filepath.Base(filepath.Dir(cwd)) + ".zip"},
 		{[]string{"a.txt", "b.txt"}, "airpipe-2-items.zip"},
 		{[]string{"photos", "docs", "a.txt"}, "airpipe-3-items.zip"},
 	}

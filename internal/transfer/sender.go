@@ -148,11 +148,7 @@ func (s *Sender) SendFile(filePath string, progressFn func(sent, total int64)) e
 
 // SendFiles sends one batch and tears down negotiated P2P (legacy one-shot callers).
 func (s *Sender) SendFiles(paths []string, progressFn func(fileIndex int, sent, total int64)) error {
-	if err := s.SendBatch(paths, progressFn); err != nil {
-		return err
-	}
-	s.CloseTransport()
-	return nil
+	return s.SendItems(ItemsFromPaths(paths), progressFn)
 }
 
 func (s *Sender) wsSendWire() func([]byte) error {
@@ -212,9 +208,47 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 	}
 }
 
+// Item is one file to send: where it is on disk and the name the receiver is
+// told. An empty Name means the last element of Path.
+type Item struct {
+	Path string
+	Name string
+}
+
+// DisplayName is the name the receiver is told.
+func (it Item) DisplayName() string {
+	if it.Name != "" {
+		return it.Name
+	}
+	return filepath.Base(it.Path)
+}
+
+// ItemsFromPaths makes one item per path, each named after its file.
+func ItemsFromPaths(paths []string) []Item {
+	items := make([]Item, len(paths))
+	for i, p := range paths {
+		items[i] = Item{Path: p}
+	}
+	return items
+}
+
 // SendBatch streams each path over the negotiated transport for this WebSocket session, then sends SessionEnd without closing peer or WebSocket (use for persistent sessions).
 func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, total int64)) error {
-	if len(paths) == 0 {
+	return s.SendItemBatch(ItemsFromPaths(paths), progressFn)
+}
+
+// SendItems is SendFiles for items that carry their own name.
+func (s *Sender) SendItems(items []Item, progressFn func(fileIndex int, sent, total int64)) error {
+	if err := s.SendItemBatch(items, progressFn); err != nil {
+		return err
+	}
+	s.CloseTransport()
+	return nil
+}
+
+// SendItemBatch is SendBatch for items that carry their own name.
+func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent, total int64)) error {
+	if len(items) == 0 {
 		return fmt.Errorf("no files to send")
 	}
 	ctx := s.context()
@@ -227,14 +261,14 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 		return err
 	}
 
-	for i, p := range paths {
+	for i, item := range items {
 		idx := i
 		wrap := func(sent, total int64) {
 			if progressFn != nil {
 				progressFn(idx, sent, total)
 			}
 		}
-		if streamErr := s.streamFile(sendWire, p, wrap); streamErr != nil {
+		if streamErr := s.streamFile(sendWire, item, wrap); streamErr != nil {
 			if s.transport == senderTransportP2P && s.peer != nil {
 				if s.receiverLeft.Load() {
 					// Nobody is there to drain to.
@@ -295,8 +329,8 @@ func (s *Sender) CloseTransport() {
 	}
 }
 
-func (s *Sender) streamFile(sendWire func([]byte) error, filePath string, progressFn func(sent, total int64)) error {
-	file, err := os.Open(filePath)
+func (s *Sender) streamFile(sendWire func([]byte) error, item Item, progressFn func(sent, total int64)) error {
+	file, err := os.Open(item.Path)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
 	}
@@ -307,7 +341,7 @@ func (s *Sender) streamFile(sendWire func([]byte) error, filePath string, progre
 		return fmt.Errorf("failed to stat file: %w", err)
 	}
 
-	filename := filepath.Base(filePath)
+	filename := item.DisplayName()
 	fileSize := stat.Size()
 	totalChunks := int((fileSize + ChunkSize - 1) / ChunkSize)
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/archive"
@@ -88,6 +89,10 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 
 	var uploadPath, filename string
 	var p2pNative []string
+	// The temporary zip goes as soon as it has been sent, not when the
+	// command ends: with --stay-open the command can stay for a long time.
+	removeZip := func() {}
+	defer func() { removeZip() }()
 
 	if resolvedMode == "p2p" && !anyDir {
 		p2pNative = files
@@ -111,7 +116,8 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
 		}
-		defer os.Remove(zipPath)
+		var once sync.Once
+		removeZip = func() { once.Do(func() { os.Remove(zipPath) }) }
 		uploadPath = zipPath
 		filename = archiveName(files)
 		stat, err := os.Stat(zipPath)
@@ -141,10 +147,11 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 
 	switch resolvedMode {
 	case "p2p":
+		items := []transfer.Item{{Path: uploadPath, Name: filename}}
 		if p2pNative != nil {
-			return sendP2P(ctx, wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
+			items = transfer.ItemsFromPaths(p2pNative)
 		}
-		return sendP2P(ctx, wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
+		return sendP2P(ctx, wsRelay, httpRelay, items, removeZip, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 	case "mailbox":
 		paths := files
 		if !mailboxMultiNative {
@@ -158,10 +165,7 @@ func cmdSend(ctx context.Context, relay string, args []string) error {
 // archiveName: a single folder keeps its name, anything else gets an item count.
 func archiveName(paths []string) string {
 	if len(paths) == 1 {
-		base := filepath.Base(filepath.Clean(paths[0]))
-		if base != "." && base != string(filepath.Separator) && base != "" {
-			return base + ".zip"
-		}
+		return archive.TopName(paths[0]) + ".zip"
 	}
 	return fmt.Sprintf("airpipe-%d-items.zip", len(paths))
 }
@@ -246,8 +250,8 @@ func readExactly(path string, dst []byte) error {
 	return nil
 }
 
-func sendP2P(ctx context.Context, wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
-	if len(paths) == 0 {
+func sendP2P(ctx context.Context, wsRelay, httpRelay string, items []transfer.Item, afterFirstBatch func(), phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
+	if len(items) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
 	displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
@@ -269,37 +273,44 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, paths []string, phr
 	}
 	fmt.Printf("  %s✓ Receiver joined%s\n", colorGreen, colorReset)
 
-	progressBatch := func(batch []string) func(fileIdx int, sent, total int64) {
+	progressBatch := func(batch []transfer.Item) func(fileIdx int, sent, total int64) {
 		return func(fileIdx int, sent, total int64) {
 			if len(batch) > 1 {
-				fmt.Fprintf(os.Stderr, "\n  [%d/%d] %s ", fileIdx+1, len(batch), filepath.Base(batch[fileIdx]))
+				fmt.Fprintf(os.Stderr, "\n  [%d/%d] %s ", fileIdx+1, len(batch), batch[fileIdx].DisplayName())
 			}
 			progress(sent, total)
 		}
 	}
 
-	sendAndSummarize := func(batch []string) error {
-		var sendFn func([]string) error
-		if stayOpen {
-			sendFn = func(b []string) error {
-				return sender.SendBatch(b, progressBatch(b))
-			}
-		} else {
-			sendFn = func(b []string) error {
-				return sender.SendFiles(b, progressBatch(b))
+	sendAndSummarize := func(batch []transfer.Item) error {
+		// Sizes are read before sending: a temporary zip is gone afterwards.
+		sizes := make([]int64, len(batch))
+		for i, it := range batch {
+			if st, err := os.Stat(it.Path); err == nil {
+				sizes[i] = st.Size()
 			}
 		}
-		if err := sendFn(batch); err != nil {
+		send := sender.SendItems
+		if stayOpen {
+			send = sender.SendItemBatch
+		}
+		if err := send(batch, progressBatch(batch)); err != nil {
 			return fmt.Errorf("send file: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "\r%s\n", strings.Repeat(" ", 80))
-		printSentBatchSummary(batch)
+		printSentBatchSummary(batch, sizes)
 		return nil
 	}
 
-	batch := paths
+	batch := items
+	first := true
 	for {
-		if err := sendAndSummarize(batch); err != nil {
+		err := sendAndSummarize(batch)
+		if first && afterFirstBatch != nil {
+			afterFirstBatch()
+		}
+		first = false
+		if err != nil {
 			return err
 		}
 		if !stayOpen {
@@ -312,22 +323,20 @@ func sendP2P(ctx context.Context, wsRelay, httpRelay string, paths []string, phr
 		if len(next) == 0 {
 			break
 		}
-		batch = next
+		batch = transfer.ItemsFromPaths(next)
 	}
 	fmt.Println()
 	return nil
 }
 
-func printSentBatchSummary(paths []string) {
-	if len(paths) == 1 {
-		stat, _ := os.Stat(paths[0])
-		fmt.Printf("\r  %s✓ Sent %s%s  %s(%s)%s\n", colorGreen, colorReset, filepath.Base(paths[0]), colorDim, fmtBytes(stat.Size()), colorReset)
+func printSentBatchSummary(items []transfer.Item, sizes []int64) {
+	if len(items) == 1 {
+		fmt.Printf("\r  %s✓ Sent %s%s  %s(%s)%s\n", colorGreen, colorReset, items[0].DisplayName(), colorDim, fmtBytes(sizes[0]), colorReset)
 		return
 	}
-	fmt.Printf("  %s✓ Sent %d files%s\n", colorGreen, len(paths), colorReset)
-	for _, p := range paths {
-		stat, _ := os.Stat(p)
-		fmt.Printf("    %s%s%s  %s%s%s\n", colorBold, filepath.Base(p), colorReset, colorDim, fmtBytes(stat.Size()), colorReset)
+	fmt.Printf("  %s✓ Sent %d files%s\n", colorGreen, len(items), colorReset)
+	for i, it := range items {
+		fmt.Printf("    %s%s%s  %s%s%s\n", colorBold, it.DisplayName(), colorReset, colorDim, fmtBytes(sizes[i]), colorReset)
 	}
 }
 
