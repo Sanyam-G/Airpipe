@@ -17,3 +17,11 @@ func SetPeerLeftGraceForTest(d time.Duration) (restore func()) {
 	peerLeftGrace = d
 	return func() { peerLeftGrace = old }
 }
+
+// SetDrainIdleForTest shortens the end-of-transfer wait for the send buffer,
+// and returns a function that restores it.
+func SetDrainIdleForTest(d time.Duration) (restore func()) {
+	old := drainIdle
+	drainIdle = d
+	return func() { drainIdle = old }
+}

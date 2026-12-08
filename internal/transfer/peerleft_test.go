@@ -424,3 +424,57 @@ func TestSenderReportsSuccessWhenTheReceiverFinishesAndCloses(t *testing.T) {
 		}
 	}
 }
+
+// A receiver on a slow link is still taking data when the sender has written
+// its last byte. The sender keeps the connection for as long as its buffer is
+// getting smaller, however long that takes; it used to close after a fixed
+// time and print "Sent" with the end of the file still in its buffer.
+func TestSenderWaitsForASlowReceiverToTakeTheBuffer(t *testing.T) {
+	defer transfer.SetDrainIdleForTest(time.Second)()
+	wsURL, _ := startRealRelay(t)
+	key, _ := crypto.GenerateKey()
+	path, content := randomFile(t, 12<<20)
+
+	s := transfer.NewSender(wsURL, leftToken, key)
+	s.P2POptions = transfer.P2POptions{STUN: []string{}}
+	if err := s.ConnectLive(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sent := make(chan error, 1)
+	go func() {
+		if err := s.WaitForPeer(10 * time.Second); err != nil {
+			sent <- err
+			return
+		}
+		sent <- s.SendFiles([]string{path}, nil)
+	}()
+
+	h := dialHandReceiver(t, wsURL, key)
+	var got bytes.Buffer
+	sawEnd := false
+	for data := range h.peer.Messages() {
+		time.Sleep(20 * time.Millisecond) // about 3 MiB/s: the last buffer takes over 2 s
+		plain, err := crypto.Decrypt(data, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := transfer.DecodeMessage(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.Type == transfer.MsgTypeChunk {
+			got.Write(msg.Payload)
+		}
+		if msg.Type == transfer.MsgTypeSessionEnd {
+			sawEnd = true
+			break
+		}
+	}
+	if err := <-sent; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !sawEnd || !bytes.Equal(got.Bytes(), content) {
+		t.Fatalf("the sender reported success; the receiver got %d of %d bytes, end of session seen: %v", got.Len(), len(content), sawEnd)
+	}
+}

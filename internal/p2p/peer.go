@@ -83,10 +83,19 @@ type Peer struct {
 	// stallLimit is a time.Duration; see SetStallLimit.
 	stallLimit atomic.Int64
 
+	// closed: nothing more can be sent. It is closed when either side
+	// closes the connection or the connection fails.
 	closed     chan struct{}
 	closedOnce sync.Once // guards closed
+	// stop: the owner called Close or Discard, or the connection failed;
+	// messages not yet handed to the reader are dropped.
+	stop     chan struct{}
+	stopOnce sync.Once
+	// dcDone: the data channel handed over its last message.
+	dcDone     chan struct{}
+	dcDoneOnce sync.Once
 	closeOnce  sync.Once // guards the teardown
-	incomingMu sync.Mutex
+	incomingMu sync.RWMutex
 	incClosed  bool
 }
 
@@ -111,6 +120,8 @@ func NewPeerWithSTUN(role Role, stun []string) (*Peer, error) {
 		dataChannelOpen: make(chan struct{}),
 		incoming:        make(chan []byte, 32),
 		closed:          make(chan struct{}),
+		stop:            make(chan struct{}),
+		dcDone:          make(chan struct{}),
 	}
 
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
@@ -126,8 +137,24 @@ func NewPeerWithSTUN(role Role, stun []string) (*Peer, error) {
 	})
 
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
-		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
+		switch s {
+		case webrtc.PeerConnectionStateFailed:
 			p.Close()
+		case webrtc.PeerConnectionStateClosed:
+			// This side closed, or the other side did. What the other side
+			// sent before it closed has arrived and may still be waiting
+			// for the reader: a receiver that writes to a slow disk is
+			// behind the network. Tearing down now would drop it, so the
+			// teardown waits until the data channel handed over its last
+			// message or the owner closes.
+			p.markClosed()
+			go func() {
+				select {
+				case <-p.dcDone:
+				case <-p.stop:
+				}
+				p.Close()
+			}()
 		}
 	})
 
@@ -163,23 +190,32 @@ func (p *Peer) attachDataChannel(dc *webrtc.DataChannel) {
 		p.deliver(data)
 	})
 	dc.OnClose(func() {
+		// Runs after the last OnMessage returned.
 		p.closeIncoming()
+		p.dcDoneOnce.Do(func() { close(p.dcDone) })
 	})
 }
 
+// deliver hands one message to the reader and waits for room. It gives up
+// only when the owner stopped the peer, not when the other side closed: a
+// message that arrived before the close still belongs to the reader.
 func (p *Peer) deliver(data []byte) {
-	p.incomingMu.Lock()
+	// The read lock is held across the send so closeIncoming cannot close
+	// the channel under it.
+	p.incomingMu.RLock()
+	defer p.incomingMu.RUnlock()
 	if p.incClosed {
-		p.incomingMu.Unlock()
 		return
 	}
-	p.incomingMu.Unlock()
 	select {
 	case p.incoming <- data:
-	case <-p.closed:
+	case <-p.stop:
 	}
 }
 
+// closeIncoming ends the reader's channel. A deliver in progress holds the
+// read lock, so callers make sure it returns first: stop is closed, or the
+// data channel has finished.
 func (p *Peer) closeIncoming() {
 	p.incomingMu.Lock()
 	defer p.incomingMu.Unlock()
@@ -318,6 +354,7 @@ func (p *Peer) IsOpen() bool {
 
 func (p *Peer) Close() error {
 	p.markClosed()
+	p.stopOnce.Do(func() { close(p.stop) })
 	p.closeOnce.Do(func() {
 		if p.dc != nil {
 			p.dc.Close()
@@ -338,25 +375,31 @@ func (p *Peer) markClosed() {
 // path and only needs to move on uses this. Closed() is closed on return.
 func (p *Peer) Discard() {
 	p.markClosed()
+	p.stopOnce.Do(func() { close(p.stop) })
 	go p.Close()
 }
 
-// WaitDrain blocks until the send buffer is empty, the timeout elapses, the
-// stall limit is reached, or the peer closes, and reports whether the buffer
-// emptied. Call before Close() so the Complete message isn't dropped.
-func (p *Peer) WaitDrain(timeout time.Duration) bool {
+// WaitDrain blocks until the send buffer is empty and reports whether it
+// emptied. It gives up when the buffer has not become smaller for idle (or
+// for the stall limit, when one is set and shorter), or when the peer closes.
+// A buffer that keeps shrinking is waited for however long it takes: a slow
+// receiver is still receiving. Call before Close() so the last messages are
+// not dropped.
+func (p *Peer) WaitDrain(idle time.Duration) bool {
 	if p.dc == nil {
 		return true
 	}
-	deadline := time.Now().Add(timeout)
 	var watch stallWatch
 	for {
 		buffered := p.dc.BufferedAmount()
 		if buffered == 0 {
 			return true
 		}
-		now := time.Now()
-		if now.After(deadline) || watch.stalled(buffered, time.Duration(p.stallLimit.Load()), now) {
+		limit := idle
+		if stall := time.Duration(p.stallLimit.Load()); stall > 0 && stall < limit {
+			limit = stall
+		}
+		if limit <= 0 || watch.stalled(buffered, limit, time.Now()) {
 			return false
 		}
 		select {

@@ -313,6 +313,11 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 	}
 }
 
+// drainIdle is how long the sender waits, after its last write on the direct
+// connection, for a send buffer that is not getting smaller. A variable so
+// tests can shorten it.
+var drainIdle = 10 * time.Second
+
 // peerLeftGrace is how long a side that was told the other left keeps
 // waiting for data that is still on its way over the direct connection.
 // A variable so tests can shorten it.

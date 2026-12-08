@@ -275,7 +275,7 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 					s.peer.Discard()
 					streamErr = ErrReceiverLeft
 				} else {
-					s.peer.WaitDrain(10 * time.Second)
+					s.peer.WaitDrain(drainIdle)
 					s.peer.Close()
 				}
 				s.peer = nil
@@ -287,7 +287,7 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 
 	if s.transport == senderTransportP2P && s.peer != nil {
 		if sigErr := s.writeEncrypted(sendWire, NewSessionEndMessage()); sigErr != nil {
-			s.peer.WaitDrain(10 * time.Second)
+			s.peer.WaitDrain(drainIdle)
 			s.peer.Close()
 			s.peer = nil
 			s.transport = senderTransportIdle
@@ -298,7 +298,7 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 		// still hold bytes that were never acknowledged: that is a finished
 		// transfer. Only a receiver that was already gone when the batch
 		// began is an error here.
-		if drained := s.peer.WaitDrain(10 * time.Second); !drained && goneBefore {
+		if drained := s.peer.WaitDrain(drainIdle); !drained && goneBefore {
 			s.peer.Discard()
 			s.peer = nil
 			s.transport = senderTransportIdle
@@ -320,7 +320,7 @@ func (s *Sender) CloseTransport() {
 		s.stopPeerWatch = nil
 	}
 	if s.peer != nil {
-		s.peer.WaitDrain(10 * time.Second)
+		s.peer.WaitDrain(drainIdle)
 		s.peer.Close()
 		s.peer = nil
 	}

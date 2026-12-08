@@ -77,3 +77,41 @@ func TestDiscardMarksClosedAtOnce(t *testing.T) {
 		t.Fatal("a discarded peer reports an open data channel")
 	}
 }
+
+func TestStallWatch(t *testing.T) {
+	start := time.Unix(1000, 0)
+	limit := 3 * time.Second
+
+	// A buffer that keeps shrinking, however slowly, never stalls.
+	var shrinking stallWatch
+	for i := 0; i < 600; i++ {
+		if shrinking.stalled(uint64(1_000_000-i), limit, start.Add(time.Duration(i)*time.Second)) {
+			t.Fatalf("shrinking buffer reported as stalled at step %d", i)
+		}
+	}
+
+	// One that stays the same, or grows, stalls once the limit has passed.
+	var stuck stallWatch
+	if stuck.stalled(500, limit, start) {
+		t.Fatal("stalled on the first sample")
+	}
+	if stuck.stalled(500, limit, start.Add(2900*time.Millisecond)) {
+		t.Fatal("stalled before the limit")
+	}
+	if !stuck.stalled(700, limit, start.Add(3*time.Second)) {
+		t.Fatal("not stalled at the limit")
+	}
+	// Progress starts the wait again.
+	if stuck.stalled(499, limit, start.Add(4*time.Second)) || stuck.stalled(499, limit, start.Add(6*time.Second)) {
+		t.Fatal("stalled within the limit after progress")
+	}
+	if !stuck.stalled(499, limit, start.Add(7*time.Second)) {
+		t.Fatal("not stalled 3 s after the last progress")
+	}
+	// No limit: never stalled.
+	var unlimited stallWatch
+	unlimited.stalled(10, 0, start)
+	if unlimited.stalled(10, 0, start.Add(time.Hour)) {
+		t.Fatal("stalled without a limit")
+	}
+}
