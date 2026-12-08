@@ -40,6 +40,9 @@ type Sender struct {
 	// receiverLeft is set when the relay reported that the receiver left
 	// the room during a direct-connection session.
 	receiverLeft atomic.Bool
+	// drainGaveUp: the wait for the send buffer at the end of the last batch
+	// ended without the buffer emptying.
+	drainGaveUp bool
 }
 
 // wireError marks a failure to send, as opposed to a failure to read the
@@ -262,6 +265,7 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 	// A receiver reported gone before this batch began cannot have asked
 	// for it; one reported gone at the end may simply have finished.
 	goneBefore := s.receiverLeft.Load()
+	s.drainGaveUp = false
 
 	sendWire, err := s.negotiateOrReuse(ctx)
 	if err != nil {
@@ -308,7 +312,9 @@ func (s *Sender) SendItemBatch(items []Item, progressFn func(fileIndex int, sent
 		// still hold bytes that were never acknowledged: that is a finished
 		// transfer. Only a receiver that was already gone when the batch
 		// began is an error here.
-		if drained := s.peer.WaitDrain(drainIdle); !drained && goneBefore {
+		drained := s.peer.WaitDrain(drainIdle)
+		s.drainGaveUp = !drained
+		if !drained && goneBefore {
 			s.peer.Discard()
 			s.peer = nil
 			s.transport = senderTransportIdle
@@ -330,7 +336,10 @@ func (s *Sender) CloseTransport() {
 		s.stopPeerWatch = nil
 	}
 	if s.peer != nil {
-		s.peer.WaitDrain(drainIdle)
+		// A buffer the batch already gave up on is not waited for again.
+		if !s.drainGaveUp {
+			s.peer.WaitDrain(drainIdle)
+		}
 		s.peer.Close()
 		s.peer = nil
 	}
