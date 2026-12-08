@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -88,12 +89,36 @@ func (fs *FileStore) Release(owner string, n int64) {
 	fs.used.Add(-n)
 }
 
-// uploadIdleTimeout drops an upload whose client stops sending, so a stalled
-// body can't hold its reservation open.
-const uploadIdleTimeout = time.Minute
+// Reasons an upload is refused; also the label values of
+// airpipe_uploads_refused_total.
+const (
+	refusedTooLarge    = "too_large"
+	refusedStoreFull   = "store_full"
+	refusedStalled     = "stalled"
+	refusedIdle        = "idle"
+	refusedTooLong     = "too_long"
+	refusedBadRequest  = "bad_request"
+	refusedBadToken    = "bad_token"
+	refusedLegacy      = "legacy_client"
+	refusedTokenExists = "token_exists"
+	refusedStorage     = "storage_error"
+)
+
+var refusalReasons = []string{
+	refusedTooLarge, refusedStoreFull, refusedStalled, refusedIdle, refusedTooLong,
+	refusedBadRequest, refusedBadToken, refusedLegacy, refusedTokenExists, refusedStorage,
+}
+
+var (
+	errUploadStalled = errors.New("upload stalled")
+	errUploadIdle    = errors.New("upload idle")
+	errUploadTooLong = errors.New("upload took too long")
+)
 
 // quotaReader reserves store capacity for each byte it reads and fails once
-// the store is full. n is what it holds reserved.
+// the store is full. n is what it holds reserved. It also ends an upload that
+// stops making progress, so a slow or silent client cannot hold its
+// reservation and a connection for long.
 type quotaReader struct {
 	io.ReadCloser
 	store *FileStore
@@ -101,56 +126,116 @@ type quotaReader struct {
 	rc    *http.ResponseController
 	n     int64
 	full  bool
+
+	minBytes    int64 // per window
+	window      time.Duration
+	idle        time.Duration
+	deadline    time.Time // start + max duration
+	windowStart time.Time
+	windowBytes int64
+	stopped     error // set once a progress rule ended the upload
+}
+
+func newQuotaReader(body io.ReadCloser, store *FileStore, owner string, rc *http.ResponseController, cfg Config) *quotaReader {
+	minBytes, window, idle, maxDuration := cfg.uploadLimits()
+	now := time.Now()
+	return &quotaReader{
+		ReadCloser: body, store: store, owner: owner, rc: rc,
+		minBytes: minBytes, window: window, idle: idle,
+		deadline: now.Add(maxDuration), windowStart: now,
+	}
 }
 
 func (q *quotaReader) Read(p []byte) (int, error) {
-	q.rc.SetReadDeadline(time.Now().Add(uploadIdleTimeout))
+	if q.stopped != nil {
+		return 0, q.stopped
+	}
+	now := time.Now()
+	if !now.Before(q.deadline) {
+		q.stopped = errUploadTooLong
+		return 0, q.stopped
+	}
+	// One deadline serves all three rules, whichever comes first: nothing for
+	// the idle time, the total duration, and the window. A window that is
+	// still short of its minimum ends at windowEnd. One that already has its
+	// minimum cannot fail, so the deadline is the end of the window after it:
+	// a read that blocks that long saw a whole window with no bytes. (A
+	// timed-out read cannot be resumed on a chunked body, so the deadline
+	// must only fire when the upload is really over.)
+	wake, onWake := now.Add(q.idle), errUploadIdle
+	windowEnd := q.windowStart.Add(q.window)
+	stallAt := windowEnd
+	if q.windowBytes >= q.minBytes {
+		stallAt = windowEnd.Add(q.window)
+	}
+	if stallAt.Before(wake) {
+		wake, onWake = stallAt, errUploadStalled
+	}
+	if q.deadline.Before(wake) {
+		wake, onWake = q.deadline, errUploadTooLong
+	}
+	q.rc.SetReadDeadline(wake)
+
 	n, err := q.ReadCloser.Read(p)
+	now = time.Now()
 	if n > 0 {
 		if !q.store.Reserve(q.owner, int64(n)) {
 			q.full = true
 			return 0, errStoreFull
 		}
 		q.n += int64(n)
+		q.windowBytes += int64(n)
+	}
+	if errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if err != nil && isTimeout(err) {
+		q.stopped = onWake
+		return n, q.stopped
+	}
+	if !now.Before(windowEnd) {
+		if q.windowBytes < q.minBytes {
+			q.stopped = errUploadStalled
+			return n, q.stopped
+		}
+		q.windowStart, q.windowBytes = now, 0
 	}
 	return n, err
 }
 
-func (fs *FileStore) Store(filename string, r io.Reader, clientToken, owner string) (string, error) {
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+// has reports whether token is taken.
+func (fs *FileStore) has(token string) bool {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	_, exists := fs.files[token]
+	return exists
+}
+
+// newTemp creates the file an upload is written to before it has a token.
+func (fs *FileStore) newTemp() (*os.File, error) {
+	return os.CreateTemp(fs.dir, "upload-*")
+}
+
+// commit files a finished temp file under clientToken (or a fresh token).
+// On error the temp file is removed.
+func (fs *FileStore) commit(tmpPath, filename string, size int64, clientToken, owner string) (string, error) {
 	token := clientToken
 	if token == "" {
 		token = genToken()
 	}
-
-	fs.mu.RLock()
-	_, exists := fs.files[token]
-	fs.mu.RUnlock()
-	if exists {
-		return "", errTokenExists
-	}
-
-	tmp, err := os.CreateTemp(fs.dir, "upload-*")
-	if err != nil {
-		return "", err
-	}
-
-	size, err := io.Copy(tmp, r)
-	tmp.Close()
-	if err != nil {
-		os.Remove(tmp.Name())
-		return "", err
-	}
-
 	fs.mu.Lock()
-	// Re-check under the write lock: two uploads racing the same client token
-	// both pass the RLock precheck above.
 	if _, exists := fs.files[token]; exists {
 		fs.mu.Unlock()
-		os.Remove(tmp.Name())
+		os.Remove(tmpPath)
 		return "", errTokenExists
 	}
 	fs.files[token] = &StoredFile{
-		Path:      tmp.Name(),
+		Path:      tmpPath,
 		Filename:  filename,
 		Size:      size,
 		CreatedAt: time.Now(),
@@ -160,6 +245,25 @@ func (fs *FileStore) Store(filename string, r io.Reader, clientToken, owner stri
 
 	fs.log.Info("file stored", "token", shortToken(token), "bytes", size)
 	return token, nil
+}
+
+func (fs *FileStore) Store(filename string, r io.Reader, clientToken, owner string) (string, error) {
+	if clientToken != "" && fs.has(clientToken) {
+		return "", errTokenExists
+	}
+	tmp, err := fs.newTemp()
+	if err != nil {
+		return "", err
+	}
+	size, err := io.Copy(tmp, r)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return fs.commit(tmp.Name(), filename, size, clientToken, owner)
 }
 
 func (fs *FileStore) Get(token string) (*StoredFile, bool) {

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,6 +57,10 @@ type Server struct {
 	downloadBytesTotal atomic.Int64
 	wsConnectionsTotal atomic.Int64
 	rateLimitedTotal   atomic.Int64
+
+	uploadsRefusedTotal atomic.Int64
+	refusedMu           sync.Mutex
+	refusedByReason     map[string]int64
 }
 
 func New(parent context.Context, cfg Config, log *slog.Logger, version string) (*Server, error) {
@@ -71,6 +77,8 @@ func New(parent context.Context, cfg Config, log *slog.Logger, version string) (
 		roomManager:  NewRoomManager(parent, log),
 		rl:           newIPLimiter(cfg.RateLimitPerMin),
 		pingInterval: defaultWSPingInterval,
+
+		refusedByReason: make(map[string]int64),
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: originChecker(cfg, log)}
 	return s, nil
@@ -176,65 +184,174 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleUploadFile stores one mailbox blob. The multipart body is read as a
+// stream: the file part goes straight to the store's temp file, so memory
+// stays flat whatever the upload size, and nothing is buffered twice.
 func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	// Count the request against the store cap as it arrives, so parallel
 	// uploads can't overshoot it while they are still being received.
 	// Each client can hold at most a quarter of it (or one upload), so one
 	// can't fill it for everyone else.
 	owner := s.clientIP(r)
-	body := &quotaReader{
-		ReadCloser: http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes),
-		store:      s.fileStore,
-		owner:      owner,
-		rc:         http.NewResponseController(w),
-	}
+	body := newQuotaReader(http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes), s.fileStore, owner, http.NewResponseController(w), s.cfg)
 	var kept int64
 	defer func() { s.fileStore.Release(owner, body.n-kept) }()
 	r.Body = body
 
-	file, header, err := r.FormFile("file")
-	if body.full {
-		http.Error(w, "relay storage is full, try again in a few minutes", http.StatusInsufficientStorage)
-		return
+	var tmpPath string // temp file not yet committed to the store
+	defer func() {
+		if tmpPath != "" {
+			os.Remove(tmpPath)
+		}
+	}()
+	refuse := func(reason string, status int, msg string) {
+		s.uploadRefused(reason)
+		s.log.Warn("upload refused", "reason", reason, "status", status, "ip", owner, "bytes_read", body.n)
+		http.Error(w, msg, status)
 	}
+	// readFailed maps an error from reading the body to a response.
+	readFailed := func(err error) {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case body.full:
+			refuse(refusedStoreFull, http.StatusInsufficientStorage, "relay storage is full, try again in a few minutes")
+		case errors.Is(body.stopped, errUploadStalled):
+			refuse(refusedStalled, http.StatusRequestTimeout, "upload too slow: the relay ends uploads that stop making progress")
+		case errors.Is(body.stopped, errUploadIdle):
+			refuse(refusedIdle, http.StatusRequestTimeout, "upload stopped: nothing arrived for too long")
+		case errors.Is(body.stopped, errUploadTooLong):
+			refuse(refusedTooLong, http.StatusRequestTimeout, "upload took too long")
+		case errors.As(err, &tooLarge):
+			refuse(refusedTooLarge, http.StatusRequestEntityTooLarge, "upload failed: http: request body too large")
+		default:
+			refuse(refusedBadRequest, http.StatusBadRequest, "upload failed: "+err.Error())
+		}
+	}
+	checkToken := func(token string) bool {
+		if legacyToken.MatchString(token) {
+			refuse(refusedLegacy, http.StatusUpgradeRequired, legacyClientMsg)
+			return false
+		}
+		if token != "" && !validToken.MatchString(token) {
+			refuse(refusedBadToken, http.StatusBadRequest, "invalid token format")
+			return false
+		}
+		if token != "" && s.fileStore.has(token) {
+			refuse(refusedTokenExists, http.StatusConflict, "token conflict")
+			return false
+		}
+		return true
+	}
+
+	mr, err := r.MultipartReader()
 	if err != nil {
-		http.Error(w, "upload failed: "+err.Error(), http.StatusBadRequest)
+		readFailed(err)
 		return
 	}
-	defer file.Close()
+	var clientToken, filename string
+	var size int64
+	tokenSeen, fileSeen := false, false
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			readFailed(err)
+			return
+		}
+		switch {
+		case part.FormName() == "token" && part.FileName() == "" && !tokenSeen:
+			// Released clients send the token first, so a bad one is
+			// refused before the file is read.
+			raw, err := io.ReadAll(io.LimitReader(part, 129))
+			if err != nil {
+				readFailed(err)
+				return
+			}
+			tokenSeen = true
+			clientToken = string(raw)
+			if !checkToken(clientToken) {
+				return
+			}
+		case part.FormName() == "file" && part.FileName() != "" && !fileSeen:
+			fileSeen = true
+			filename = part.FileName()
+			tmp, err := s.fileStore.newTemp()
+			if err != nil {
+				s.log.Error("store failed", "err", err)
+				refuse(refusedStorage, http.StatusInternalServerError, "storage failed")
+				return
+			}
+			tmpPath = tmp.Name()
+			n, copyErr := io.Copy(tmp, part)
+			closeErr := tmp.Close()
+			if copyErr != nil {
+				// A read error is the client's; a write error is the disk's.
+				if body.full || body.stopped != nil || isBodyReadError(copyErr) {
+					readFailed(copyErr)
+				} else {
+					s.log.Error("store failed", "err", copyErr)
+					refuse(refusedStorage, http.StatusInternalServerError, "storage failed")
+				}
+				return
+			}
+			if closeErr != nil {
+				s.log.Error("store failed", "err", closeErr)
+				refuse(refusedStorage, http.StatusInternalServerError, "storage failed")
+				return
+			}
+			size = n
+		}
+	}
+	if !fileSeen {
+		readFailed(http.ErrMissingFile)
+		return
+	}
+	// The token may have come after the file.
+	if !checkToken(clientToken) {
+		return
+	}
 
-	clientToken := r.FormValue("token")
-	if legacyToken.MatchString(clientToken) {
-		http.Error(w, legacyClientMsg, http.StatusUpgradeRequired)
-		return
-	}
-	if clientToken != "" && !validToken.MatchString(clientToken) {
-		http.Error(w, "invalid token format", http.StatusBadRequest)
-		return
-	}
-
-	token, err := s.fileStore.Store(header.Filename, file, clientToken, owner)
+	path := tmpPath
+	tmpPath = "" // commit removes the file itself when it fails
+	token, err := s.fileStore.commit(path, filename, size, clientToken, owner)
 	if err != nil {
 		if errors.Is(err, errTokenExists) {
-			http.Error(w, "token conflict", http.StatusConflict)
+			refuse(refusedTokenExists, http.StatusConflict, "token conflict")
 			return
 		}
 		s.log.Error("store failed", "err", err)
-		http.Error(w, "storage failed", http.StatusInternalServerError)
+		refuse(refusedStorage, http.StatusInternalServerError, "storage failed")
 		return
 	}
-
-	if sf, ok := s.fileStore.Get(token); ok {
-		kept = sf.Size
-		s.uploadsTotal.Add(1)
-		s.uploadBytesTotal.Add(sf.Size)
-	}
+	kept = size
+	s.uploadsTotal.Add(1)
+	s.uploadBytesTotal.Add(size)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"token":    token,
-		"filename": header.Filename,
+		"filename": filename,
 	})
+}
+
+// isBodyReadError reports errors that come from the request body rather than
+// from writing the temp file.
+func isBodyReadError(err error) bool {
+	var tooLarge *http.MaxBytesError
+	var pathErr *os.PathError
+	if errors.As(err, &tooLarge) {
+		return true
+	}
+	return !errors.As(err, &pathErr)
+}
+
+func (s *Server) uploadRefused(reason string) {
+	s.uploadsRefusedTotal.Add(1)
+	s.refusedMu.Lock()
+	s.refusedByReason[reason]++
+	s.refusedMu.Unlock()
 }
 
 func (s *Server) handleDownloadPage(w http.ResponseWriter, r *http.Request) {

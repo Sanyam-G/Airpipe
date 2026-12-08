@@ -25,6 +25,39 @@ type Config struct {
 	// TrustProxyHeaders enables Cf-Connecting-Ip / X-Forwarded-For for rate
 	// limiting. Only set it when a proxy in front strips client-sent copies.
 	TrustProxyHeaders bool
+
+	// An upload is ended when fewer than UploadMinBytes arrive in an
+	// UploadWindow, when nothing arrives for UploadIdleTimeout, or when it
+	// runs longer than UploadMaxDuration. Zero values mean the defaults.
+	UploadMinBytes    int64
+	UploadWindow      time.Duration
+	UploadIdleTimeout time.Duration
+	UploadMaxDuration time.Duration
+}
+
+const (
+	defaultUploadMinBytes    = 240 << 10
+	defaultUploadWindow      = 30 * time.Second
+	defaultUploadIdleTimeout = time.Minute
+	defaultUploadMaxDuration = 2 * time.Hour
+)
+
+// uploadLimits returns the upload progress limits with defaults filled in.
+func (c Config) uploadLimits() (minBytes int64, window, idle, maxDuration time.Duration) {
+	minBytes, window, idle, maxDuration = c.UploadMinBytes, c.UploadWindow, c.UploadIdleTimeout, c.UploadMaxDuration
+	if minBytes <= 0 {
+		minBytes = defaultUploadMinBytes
+	}
+	if window <= 0 {
+		window = defaultUploadWindow
+	}
+	if idle <= 0 {
+		idle = defaultUploadIdleTimeout
+	}
+	if maxDuration <= 0 {
+		maxDuration = defaultUploadMaxDuration
+	}
+	return minBytes, window, idle, maxDuration
 }
 
 func LoadConfig() Config {
@@ -39,6 +72,8 @@ func LoadConfig() Config {
 		MinimalUI:         getenvBool("AIRPIPE_MINIMAL_UI"),
 		PublicStats:       getenvBool("AIRPIPE_PUBLIC_STATS"),
 		TrustProxyHeaders: getenvBool("AIRPIPE_TRUST_PROXY_HEADERS"),
+		UploadMaxDuration: getenvDuration("AIRPIPE_UPLOAD_MAX_DURATION", defaultUploadMaxDuration),
+		UploadWindow:      getenvDuration("AIRPIPE_UPLOAD_WINDOW", defaultUploadWindow),
 	}
 	// Only needed for pages served from a different domain; same-origin is always allowed.
 	raw := strings.TrimSpace(os.Getenv("AIRPIPE_ALLOWED_ORIGINS"))

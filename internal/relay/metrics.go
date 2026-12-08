@@ -37,4 +37,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	counter("airpipe_ws_connections_total", "WebSocket clients that joined a room.", s.wsConnectionsTotal.Load())
 	counter("airpipe_rate_limited_total", "Requests rejected by the per-IP rate limit.", s.rateLimitedTotal.Load())
 	counter("airpipe_expired_files_total", "Mailbox blobs deleted by expiry.", s.fileStore.ExpiredTotal())
+
+	fmt.Fprint(w, "# HELP airpipe_uploads_refused_total Mailbox uploads refused, by reason.\n# TYPE airpipe_uploads_refused_total counter\n")
+	s.refusedMu.Lock()
+	for _, reason := range refusalReasons {
+		fmt.Fprintf(w, "airpipe_uploads_refused_total{reason=%q} %d\n", reason, s.refusedByReason[reason])
+	}
+	s.refusedMu.Unlock()
 }
