@@ -162,7 +162,7 @@ func (q *quotaReader) Read(p []byte) (int, error) {
 	// the idle time, the total duration, and the window. A window that is
 	// still short of its minimum ends at windowEnd. One that already has its
 	// minimum cannot fail, so the deadline is the end of the window after it:
-	// a read that blocks that long saw a whole window with no bytes. (A
+	// a read that blocks that long spans a whole window with no bytes. (A
 	// timed-out read cannot be resumed on a chunked body, so the deadline
 	// must only fire when the upload is really over.)
 	wake, onWake := now.Add(q.idle), errUploadIdle

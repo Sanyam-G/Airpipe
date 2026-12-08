@@ -31,8 +31,9 @@ v5.1.0 sender, and each receiver.
 The first three rows are closed by the size check added on this branch (the
 receiver enforces the size the sender declared; see
 `internal/transfer/integrity_test.go` and `internal/transfer/tamper_test.go`).
-The last two need the receiver to know what the whole file was. The swap case
-is recorded as a known gap in `TestTamperingRelay`.
+The last two need a value, computed over the whole file, that reaches the
+receiver authenticated. The swap case is recorded as a known gap in
+`TestTamperingRelay`.
 
 Separately, the sender prints "Sent" (`cmd/airpipe/send.go:293`) as soon as it
 has written the last frame and, on a direct connection, waited up to 10 s for

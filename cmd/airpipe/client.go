@@ -191,7 +191,7 @@ func (wr *watchedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// uploadBody frames ciphertext as the multipart form the relay expects
+// uploadBody frames ciphertext as the multipart form the relay parses
 // (token field, then the file part) without copying it, and returns the
 // total length so the request carries a Content-Length.
 func uploadBody(ciphertext []byte, clientToken string, wd *watchdog, onRead func(n int)) (io.Reader, string, int64, error) {

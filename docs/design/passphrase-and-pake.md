@@ -91,7 +91,7 @@ phone against a larger margin).
 
 ## Part B: a salt per transfer (breaking, next protocol version)
 
-The receiver has to know the salt before it can derive anything, and all it
+The receiver needs the salt before it can derive anything, and all it
 has is the passphrase. So the passphrase is split:
 
 - a short public part, the nameplate (for example the number, widened to 3

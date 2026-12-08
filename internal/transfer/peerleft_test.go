@@ -89,7 +89,7 @@ func (h *handSender) send(m transfer.Message) {
 		h.t.Fatal(err)
 	}
 	if err := h.peer.Send(sealed); err != nil {
-		// The receiving side closed the connection: say why.
+		// The receiving side closed the connection: report what it returned.
 		why := "receiver still running"
 		if h.result != nil {
 			select {
@@ -155,7 +155,7 @@ func TestReceiverReportsASenderThatLeft(t *testing.T) {
 			t.Fatalf("receive error = %v, want ErrSenderLeft", res.err)
 		}
 		// Not before the grace, and far below the 30 s the connection
-		// itself takes to notice; wide because the machine may be busy.
+		// itself takes to report it; wide because the machine may be busy.
 		if d := time.Since(left); d < 300*time.Millisecond || d > 12*time.Second {
 			t.Fatalf("reported %s after the sender left, want the 400 ms grace or a little more", d)
 		}
@@ -308,7 +308,7 @@ func TestSenderReportsAReceiverThatLeft(t *testing.T) {
 		if !errors.Is(res.err, transfer.ErrReceiverLeft) {
 			t.Fatalf("send error = %v, want ErrReceiverLeft", res.err)
 		}
-		// Far below the 30 s the connection itself takes to notice; the
+		// Far below the 30 s the connection itself takes to report it; the
 		// bound is wide because the machine may be busy.
 		if d := time.Since(left); d > 12*time.Second {
 			t.Fatalf("reported %s after the receiver left", d)
@@ -364,7 +364,7 @@ func TestSenderKeepsSendingAfterTheReceiverLeftHint(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("receiving side did not see the end of the session")
+		t.Fatal("the end of the session did not reach the receiving side")
 	}
 	if !bytes.Equal(got.Bytes(), content) {
 		t.Fatalf("content differs: %d bytes, want %d", got.Len(), len(content))

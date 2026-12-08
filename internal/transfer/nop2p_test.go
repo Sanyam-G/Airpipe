@@ -128,7 +128,7 @@ func TestSenderTimeoutThenRelayPath(t *testing.T) {
 	}
 }
 
-// The receiver is told the item's name, not the name of the file it is read
+// The receiver gets the item's name, not the name of the file it is read
 // from: a zipped folder is read from a temporary file.
 func TestSendItemsUsesTheItemName(t *testing.T) {
 	relay := startTestRelay(t)

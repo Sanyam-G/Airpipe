@@ -113,7 +113,7 @@ func startWSReader(conn *websocket.Conn, key []byte, stopCh <-chan struct{}) <-c
 
 // negotiateSender returns the open peer and the channel the signalling reader
 // keeps delivering on: after a successful negotiation that reader stays, so
-// the caller learns when the relay reports that the receiver left.
+// the relay's report that the receiver left reaches the caller.
 func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts P2POptions) (_ *p2p.Peer, _ <-chan wsRead, err error) {
 	timeout := opts.negotiateTimeout()
 	negCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -134,7 +134,7 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 		return nil, nil, err
 	}
 
-	// On failure the reader is told to stop (it ends after its next frame);
+	// On failure the reader is stopped (it ends after its next frame);
 	// on success it keeps reading for the life of the direct connection.
 	stopCh := make(chan struct{})
 	defer func() {
@@ -277,8 +277,8 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 	dcOpen, p2pReady := false, false
 	// leftEarly: the relay reported the sender gone after the sender said it
 	// was ready on the direct connection. As during a transfer that is only
-	// a hint (a sender with little to send is done before this side has seen
-	// its own data channel open), so the wait for the channel goes on, for
+	// a hint (a sender with little to send is done before the data channel on
+	// this side is open), so the wait for the channel goes on, for
 	// the grace at most.
 	var leftEarly error
 	var leftGrace <-chan time.Time
@@ -287,12 +287,12 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 			cancel()
 			<-trickleDone
 			if leftEarly != nil {
-				// The reader has ended; hand its last word to the caller.
+				// The reader has ended; its final error goes to the caller.
 				hint := leftEarly
 				return peer, func() (Message, error) { return Message{}, hint }, stopReader, nil
 			}
-			// The reader stays: its channel is returned so the caller
-			// learns when the relay reports that the sender left.
+			// The reader stays: its channel is returned so the relay's
+			// report that the sender left reaches the caller.
 			return peer, tailReader(reads), stopReader, nil
 		}
 		select {
@@ -345,13 +345,14 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 // tests can shorten it.
 var drainIdle = 10 * time.Second
 
-// peerLeftGrace is how long a side that was told the other left keeps
-// waiting for data that is still on its way over the direct connection.
+// peerLeftGrace is how long a side keeps waiting, after the relay reported
+// that the other left, for data that is still on its way over the direct
+// connection.
 // A variable so tests can shorten it.
 var peerLeftGrace = 3 * time.Second
 
-// ErrSenderLeft and ErrReceiverLeft report that the relay saw the other side
-// leave and the direct connection then went quiet.
+// ErrSenderLeft and ErrReceiverLeft say that the relay reported the other side
+// gone and the direct connection then went quiet.
 var (
 	ErrSenderLeft   = errors.New("the sender disconnected before the transfer finished")
 	ErrReceiverLeft = errors.New("the receiver disconnected before the transfer finished")

@@ -19,8 +19,8 @@ const exitInterrupted = 130
 const interruptGrace = 5 * time.Second
 
 // runInterruptible runs cmd with a context that SIGINT or SIGTERM cancels.
-// Cancelling closes the relay socket and the direct connection, so the other
-// side is told by the relay, the command returns, and its deferred cleanup
+// Cancelling closes the relay socket and the direct connection, so the relay
+// closes the other side with a reason, the command returns, and its deferred cleanup
 // removes partial files. interrupted reports that a signal ended the run. A
 // second signal ends the process at once.
 func runInterruptible(cmd func(ctx context.Context) error) (interrupted bool, err error) {

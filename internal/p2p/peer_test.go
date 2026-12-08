@@ -225,7 +225,7 @@ func connectedPair(t *testing.T) (offerer, answerer *Peer) {
 
 // Everything the other side sent before it closed reaches the reader, also
 // when the reader starts late. The receiving side used to tear down as soon
-// as it saw the close and dropped what it had not handed over yet: all but
+// as the close arrived and dropped what it had not handed over yet: all but
 // the first 32 or so messages here.
 func TestMessagesSentBeforeTheOtherSideClosedAreAllDelivered(t *testing.T) {
 	sender, receiver := connectedPair(t)

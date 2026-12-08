@@ -225,7 +225,7 @@ type Item struct {
 	Name string
 }
 
-// DisplayName is the name the receiver is told.
+// DisplayName is the name sent to the receiver.
 func (it Item) DisplayName() string {
 	if it.Name != "" {
 		return it.Name

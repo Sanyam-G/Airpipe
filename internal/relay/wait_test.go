@@ -171,7 +171,7 @@ func TestPairedRoomIsNotClosedAtTheWaitLimit(t *testing.T) {
 	}
 	waitFor(t, "relay counters", func() bool { return s.relayedBytesTotal.Load() == 5 && s.relayedMessagesTotal.Load() == 1 })
 
-	// When one side leaves, the other is told and the room is counted.
+	// When one side leaves, the other gets a close with the reason and the room is counted.
 	a.Close()
 	select {
 	case err := <-bClosed:

@@ -104,7 +104,7 @@ func (rm *RoomManager) Leave(room *Room, conn *websocket.Conn) {
 	}
 }
 
-// deleteLocked forgets room and records its lifetime. rm.mu is held.
+// deleteLocked removes room and records its lifetime. rm.mu is held.
 func (rm *RoomManager) deleteLocked(room *Room) {
 	delete(rm.rooms, room.token)
 	rm.closedTotal.Add(1)

@@ -158,7 +158,7 @@ func TestSIGINTRemovesTheTempZip(t *testing.T) {
 }
 
 // A receiver interrupted in the middle of a file leaves nothing in the
-// destination, and the sender is told by the relay within two seconds.
+// destination, and the sender gets the relay's close within two seconds.
 func TestSIGINTRemovesThePartialFile(t *testing.T) {
 	srv := startRelay(t)
 	const phrase = "DUSK PINE ECHO GUST 42"
