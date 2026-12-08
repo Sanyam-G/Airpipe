@@ -35,6 +35,7 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 	fs.BoolVar(&viaMailbox, "m", false, "")
 	stayOpen := fs.Bool("stay-open", false, "")
 	noP2P := fs.Bool("no-p2p", false, "")
+	fs.BoolVar(&c.noQR, "no-qr", false, "")
 	files, err := c.parse(fs, args)
 	if err != nil {
 		return err
@@ -116,10 +117,15 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 	removeZip := func() {}
 	defer func() { removeZip() }()
 
-	o := c.o
+	// On a terminal the files are listed before anything is sent; elsewhere
+	// the line printed for each finished file names them.
 	listFiles := func() {
+		if !c.errTTY || c.quiet {
+			return
+		}
+		c.clearStatus()
 		for i, f := range files {
-			fmt.Fprintf(c.out, "  %s%s%s  %s%s%s\n", o.bold, filepath.Base(f), o.reset, o.dim, fmtBytes(sizes[i]), o.reset)
+			fmt.Fprintf(c.errw, "  %s%s%s  %s%s%s\n", c.e.bold, filepath.Base(f), c.e.reset, c.e.dim, fmtBytes(sizes[i]), c.e.reset)
 		}
 	}
 	c.banner("send")
@@ -127,14 +133,10 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 	case resolvedMode == modeP2P && !anyDir:
 		p2pNative = files
 		listFiles()
-		if len(files) > 1 {
-			fmt.Fprintln(c.out)
-		}
 	case mailboxMultiNative:
 		listFiles()
-		fmt.Fprintf(c.out, "\n  %smailbox%s packing %d files…\n\n", o.dim, o.reset, len(files))
 	case needsZip:
-		fmt.Fprintf(c.out, "  Zipping %d items...", len(files))
+		c.busy("Zipping %s...", plural(len(files), "item"))
 		zipPath, err := archive.ZipPathsContext(ctx, files)
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
@@ -147,7 +149,7 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("zip failed: %w", err)
 		}
-		fmt.Fprintf(c.out, "\r  Zipped %d items %s✓%s  %s(%s → %s)%s\n", len(files), o.green, o.reset, o.dim, filename, fmtBytes(stat.Size()), o.reset)
+		c.ok("Zipped %s into %s (%s)", plural(len(files), "item"), filename, fmtBytes(stat.Size()))
 		if resolvedMode == modeMailbox {
 			mailboxItems = []mailbox.File{{Name: filename, Size: stat.Size()}}
 			if err := checkMailboxFits(filename, mailboxItems, false, stat.Size(), info); err != nil {
@@ -157,7 +159,7 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 	default:
 		uploadPath = files[0]
 		filename = filepath.Base(files[0])
-		fmt.Fprintf(c.out, "  %s%s%s  %s%s%s\n", o.bold, filename, o.reset, o.dim, fmtBytes(sizes[0]), o.reset)
+		listFiles()
 	}
 
 	secrets := <-derived
@@ -244,14 +246,15 @@ func (c *cli) resolveMode(ctx context.Context, chosen string, info relayInfo) (s
 	if !c.stdinTTY {
 		return modeMailbox, nil
 	}
-	o := c.o
-	fmt.Fprintf(c.out, "\n  Mode?\n")
-	fmt.Fprintf(c.out, "    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", o.brand, o.reset)
-	fmt.Fprintf(c.out, "    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", o.brand, o.reset, info.expiryText(), fmtLimit(info.uploadLimit()))
+	c.clearStatus()
+	e := c.e
+	fmt.Fprintf(c.errw, "\n  Mode?\n")
+	fmt.Fprintf(c.errw, "    %s[1]%s Direct    Both online now, file goes peer-to-peer\n", e.brand, e.reset)
+	fmt.Fprintf(c.errw, "    %s[2]%s Mailbox   Relay holds it %s (up to %s), receiver picks up later\n", e.brand, e.reset, info.expiryText(), fmtLimit(info.uploadLimit()))
 	for {
-		fmt.Fprintf(c.out, "  Choose %s[1]%s: ", o.brand, o.reset)
+		fmt.Fprintf(c.errw, "  Choose %s[1]%s: ", e.brand, e.reset)
 		line, err := c.readLine(ctx)
-		fmt.Fprintln(c.out)
+		fmt.Fprintln(c.errw)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -265,7 +268,7 @@ func (c *cli) resolveMode(ctx context.Context, chosen string, info relayInfo) (s
 			// End of input after something that is not an answer.
 			return "", usagef("send", "no mode chosen; pass -d (direct) or -m (mailbox)")
 		}
-		fmt.Fprintf(c.out, "  Type 1 for direct or 2 for mailbox.\n")
+		fmt.Fprintf(c.errw, "  Type 1 for direct or 2 for mailbox.\n")
 	}
 }
 
@@ -276,8 +279,7 @@ func (c *cli) sendMailbox(ctx context.Context, httpRelay string, paths []string,
 	if len(paths) == 0 || len(paths) != len(items) {
 		return fmt.Errorf("nothing to send")
 	}
-	o := c.o
-	fmt.Fprint(c.out, "  Encrypting...")
+	c.busy("Encrypting...")
 	plaintext, err := mailbox.Pack(items, bundle, func(i int, dst []byte) error {
 		return readExactly(paths[i], dst)
 	})
@@ -290,16 +292,20 @@ func (c *cli) sendMailbox(ctx context.Context, httpRelay string, paths []string,
 	}
 	plaintext = nil // let the collector take it back before the upload
 
-	fmt.Fprintf(c.out, "\r  Encrypted %s✓%s\n", o.green, o.reset)
-	fmt.Fprint(c.out, "  Uploading...\n\n")
-
+	c.busy("Uploading...")
 	token, err := c.uploadEncrypted(ctx, httpRelay, ciphertext, derivedToken, info)
 	if err != nil {
 		return err
 	}
+	what := items[0].Name
+	if len(items) > 1 {
+		what = plural(len(items), "file")
+	}
+	c.ok("Uploaded %s (%s)", what, fmtBytes(int64(len(ciphertext))))
 
 	c.displayPassphrase(phrase, httpRelay, token, derivedKey)
-	fmt.Fprintf(c.out, "  %sE2E encrypted. Expires in %s.%s\n\n", o.dim, info.expiryText(), o.reset)
+	c.say("Encrypted end to end. The relay keeps it for %s.", info.expiryText())
+	c.gap()
 	return nil
 }
 
@@ -328,14 +334,17 @@ func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []tr
 	if len(items) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
-	o := c.o
 	c.displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
-	fmt.Fprintf(c.out, "  %sWaiting for receiver to join (up to %s)...%s\n\n", o.dim, durationText(wait), o.reset)
+	c.say("Waiting for the receiver (up to %s)...", durationText(wait))
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)
 	sender.SetContext(ctx)
 	sender.P2POptions = p2pOpts
+	sender.OnEvent = c.transportEvent("sending")
 	if err := sender.ConnectLive(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return unreachable(httpRelay, err)
 	}
 	defer sender.Close()
@@ -344,20 +353,14 @@ func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []tr
 		if errors.Is(err, transfer.ErrNobodyJoined) {
 			return nobodyJoined(wait)
 		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return failf(exitRelay, err, "The connection to the relay closed while waiting for the receiver. Run the send again.")
 	}
-	fmt.Fprintf(c.out, "  %s✓ Receiver joined%s\n", o.green, o.reset)
+	c.ok("Receiver joined")
 
-	progressBatch := func(batch []transfer.Item) func(fileIdx int, sent, total int64) {
-		return func(fileIdx int, sent, total int64) {
-			if len(batch) > 1 {
-				fmt.Fprintf(c.errw, "\n  [%d/%d] %s ", fileIdx+1, len(batch), batch[fileIdx].DisplayName())
-			}
-			c.progress(sent, total)
-		}
-	}
-
-	sendAndSummarize := func(batch []transfer.Item) error {
+	sendBatch := func(batch []transfer.Item) error {
 		// Sizes are read before sending: a temporary zip is gone afterwards.
 		sizes := make([]int64, len(batch))
 		for i, it := range batch {
@@ -369,18 +372,26 @@ func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []tr
 		if stayOpen {
 			send = sender.SendItemBatch
 		}
-		if err := send(batch, progressBatch(batch)); err != nil {
+		err := send(batch, func(fileIdx int, sent, total int64) {
+			label := batch[fileIdx].DisplayName()
+			if len(batch) > 1 {
+				label = fmt.Sprintf("[%d/%d] %s", fileIdx+1, len(batch), label)
+			}
+			c.progress(label, len(batch) > 1, sent, total)
+		})
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(c.errw, "\r%s\n", strings.Repeat(" ", 80))
-		c.printSentBatchSummary(batch, sizes)
+		for i, it := range batch {
+			c.ok("Sent %s (%s)", it.DisplayName(), fmtBytes(sizes[i]))
+		}
 		return nil
 	}
 
 	batch := items
 	first := true
 	for {
-		err := sendAndSummarize(batch)
+		err := sendBatch(batch)
 		if first && afterFirstBatch != nil {
 			afterFirstBatch()
 		}
@@ -400,20 +411,8 @@ func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []tr
 		}
 		batch = transfer.ItemsFromPaths(next)
 	}
-	fmt.Fprintln(c.out)
+	c.gap()
 	return nil
-}
-
-func (c *cli) printSentBatchSummary(items []transfer.Item, sizes []int64) {
-	o := c.o
-	if len(items) == 1 {
-		fmt.Fprintf(c.out, "\r  %s✓ Sent %s%s  %s(%s)%s\n", o.green, o.reset, items[0].DisplayName(), o.dim, fmtBytes(sizes[0]), o.reset)
-		return
-	}
-	fmt.Fprintf(c.out, "  %s✓ Sent %d files%s\n", o.green, len(items), o.reset)
-	for i, it := range items {
-		fmt.Fprintf(c.out, "    %s%s%s  %s%s%s\n", o.bold, it.DisplayName(), o.reset, o.dim, fmtBytes(sizes[i]), o.reset)
-	}
 }
 
 // readNextSendPaths asks for the next batch of a --stay-open send. An empty
@@ -421,6 +420,7 @@ func (c *cli) printSentBatchSummary(items []transfer.Item, sizes []int64) {
 // that cannot be sent is reported and asked again.
 func (c *cli) readNextSendPaths(ctx context.Context) ([]string, error) {
 	for {
+		c.clearStatus()
 		fmt.Fprintf(c.errw, "\n  %sMore files? Type the paths and press Enter (quote a path with spaces); an empty line finishes:%s ", c.e.dim, c.e.reset)
 		line, err := c.readLine(ctx)
 		if ctx.Err() != nil {

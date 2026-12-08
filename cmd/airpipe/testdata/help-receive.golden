@@ -8,10 +8,12 @@ Flags
   --stay-open   Keep waiting for more batches after the first (Ctrl+C to stop)
   --no-p2p      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)
+  --no-qr       Do not draw the QR code
 
 Flags for every command
   --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
                   or the value of AIRPIPE_RELAY)
+  --quiet         Print only results (stdout) and errors (stderr)
   --verbose       After a failure, also print the underlying error
   -h, --help      Show help for the command
 

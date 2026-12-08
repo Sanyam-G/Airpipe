@@ -233,26 +233,26 @@ func TestFetchMailbox(t *testing.T) {
 
 	for _, m := range []string{"ok", "chunked"} {
 		mode = m
-		got, err := fetchMailbox(context.Background(), srv.URL, "t", small)
+		got, err := testCLI(nil).fetchMailbox(context.Background(), srv.URL, "t", small)
 		if err != nil || !bytes.Equal(got, blob) {
 			t.Fatalf("%s: %d bytes, %v", m, len(got), err)
 		}
 	}
 	for _, m := range []string{"declared-too-large", "endless"} {
 		mode = m
-		got, err := fetchMailbox(context.Background(), srv.URL, "t", small)
+		got, err := testCLI(nil).fetchMailbox(context.Background(), srv.URL, "t", small)
 		if err == nil || got != nil || !strings.Contains(err.Error(), "more than its own limit of 1 MB") {
 			t.Fatalf("%s: %d bytes, %v", m, len(got), err)
 		}
 	}
 	mode = "gone"
-	if _, err := fetchMailbox(context.Background(), srv.URL, "t", small); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := testCLI(nil).fetchMailbox(context.Background(), srv.URL, "t", small); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("gone: %v", err)
 	}
 	shortStall(t)
 	mode = "stall"
 	start := time.Now()
-	_, err := fetchMailbox(context.Background(), srv.URL, "t", small)
+	_, err := testCLI(nil).fetchMailbox(context.Background(), srv.URL, "t", small)
 	if !errors.Is(err, errRelayStalled) || !strings.Contains(err.Error(), "the relay stopped responding") {
 		t.Fatalf("stall: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestSendMailboxUploadsWhatDownloadReads(t *testing.T) {
 	if err := testCLI(nil).sendMailbox(context.Background(), srv.URL, paths, items, true, "DUSK PINE ECHO GUST 42", token, key, relay500); err != nil {
 		t.Fatal(err)
 	}
-	ciphertext, err := fetchMailbox(context.Background(), srv.URL, token, relay500)
+	ciphertext, err := testCLI(nil).fetchMailbox(context.Background(), srv.URL, token, relay500)
 	if err != nil {
 		t.Fatal(err)
 	}

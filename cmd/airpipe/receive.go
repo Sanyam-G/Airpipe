@@ -22,6 +22,9 @@ func (c *cli) receiveFlagSet(name string) (*receiveFlags, func(args []string) ([
 	var f receiveFlags
 	fs.BoolVar(&f.stayOpen, "stay-open", false, "")
 	fs.BoolVar(&f.noP2P, "no-p2p", false, "")
+	if name == "receive" {
+		fs.BoolVar(&c.noQR, "no-qr", false, "")
+	}
 	return &f, func(args []string) ([]string, error) { return c.parse(fs, args) }
 }
 
@@ -60,16 +63,26 @@ func (c *cli) cmdReceive(ctx context.Context, args []string) error {
 	httpRelay := toHTTP(relay)
 	url := fmt.Sprintf("%s/u/%s#%s", httpRelay, token, crypto.KeyToBase64(key))
 
-	o := c.o
 	c.banner("receive")
-	fmt.Fprintf(c.out, "  Destination: %s%s%s\n\n", o.bold, destDir, o.reset)
-	if flags.stayOpen {
-		fmt.Fprintf(c.out, "  %sStay-open:%s waiting for multiple batches on this link (Ctrl+C to stop).\n\n", o.dim, o.reset)
+	if c.screen() {
+		o := c.o
+		fmt.Fprintf(c.out, "  Destination: %s%s%s\n\n", o.bold, destDir, o.reset)
+		c.passphraseBox(phrase)
+		fmt.Fprintf(c.out, "  Tell the sender: type this at %s%s%s\n", o.bold, httpRelay, o.reset)
+		if !c.noQR {
+			qr.GenerateTerminal(c.out, url)
+		}
+		fmt.Fprintf(c.out, "\n  %s%s%s\n\n", o.brand, url, o.reset)
+	} else {
+		// For a script: the passphrase, then the link, then one path per
+		// saved file.
+		fmt.Fprintf(c.out, "%s\n%s\n", phrase, url)
 	}
-	c.passphraseBox(phrase)
-	fmt.Fprintf(c.out, "  Tell the sender: type this at %s%s%s\n\n", o.bold, httpRelay, o.reset)
-	qr.GenerateTerminal(c.out, url)
-	fmt.Fprintf(c.out, "\n  %s%s%s\n\n  %sWaiting for sender (up to %s)...%s\n\n", o.brand, url, o.reset, o.dim, durationText(wait), o.reset)
+	if flags.stayOpen {
+		c.say("Waiting for the sender (up to %s); more batches are accepted until Ctrl+C...", durationText(wait))
+	} else {
+		c.say("Waiting for the sender (up to %s)...", durationText(wait))
+	}
 
 	receiver := transfer.NewReceiver(wsRelay, token, key)
 	receiver.SetContext(ctx)
@@ -79,34 +92,32 @@ func (c *cli) cmdReceive(ctx context.Context, args []string) error {
 		if errors.Is(err, transfer.ErrNobodyJoined) {
 			return nobodyJoined(wait)
 		}
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return unreachable(httpRelay, err)
 	}
 	defer receiver.Close()
+	c.ok("Sender joined")
 	return c.receiveInto(receiver, destDir, flags.stayOpen)
 }
 
 // receiveInto saves what a connected receiver is sent and prints each file.
 func (c *cli) receiveInto(receiver *transfer.Receiver, destDir string, stayOpen bool) error {
-	o := c.o
-	saved := func(paths []string) {
-		for _, path := range paths {
-			fmt.Fprintf(c.out, "\n  %s✓ Saved: %s%s\n", o.green, path, o.reset)
-		}
-	}
-	onProgress := func(_ int, received, total int64) { c.progress(received, total) }
+	receiver.OnEvent = c.transportEvent("receiving")
+	onProgress := func(_ int, received, total int64) { c.progress("", false, received, total) }
 
 	if stayOpen {
-		err := receiver.ReceiveBatches(destDir, func(batchIdx int, paths []string) error {
-			if batchIdx > 0 {
-				fmt.Fprintf(c.out, "\n  %s--- batch %d ---%s\n", o.dim, batchIdx+1, o.reset)
+		err := receiver.ReceiveBatches(destDir, func(_ int, paths []string) error {
+			for _, path := range paths {
+				c.saved(path)
 			}
-			saved(paths)
 			return nil
 		}, onProgress)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(c.out)
+		c.gap()
 		return nil
 	}
 
@@ -114,7 +125,9 @@ func (c *cli) receiveInto(receiver *transfer.Receiver, destDir string, stayOpen 
 	if err != nil {
 		return err
 	}
-	saved(paths)
-	fmt.Fprintln(c.out)
+	for _, path := range paths {
+		c.saved(path)
+	}
+	c.gap()
 	return nil
 }

@@ -25,7 +25,6 @@ func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
 	if len(rest) > 0 {
 		return usagef("update", "update takes no arguments, got %q", rest[0])
 	}
-	o := c.o
 	c.banner("update")
 
 	goos := runtime.GOOS
@@ -36,12 +35,12 @@ func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
 	}
 	asset := fmt.Sprintf("airpipe-%s-%s%s", goos, goarch, ext)
 
-	fmt.Fprintf(c.out, "  Current: %s%s%s\n", o.dim, buildVersion, o.reset)
-	fmt.Fprintf(c.out, "  Downloading latest for %s/%s...\n", goos, goarch)
+	c.say("Current: %s", buildVersion)
+	c.busy("Downloading the latest release for %s/%s...", goos, goarch)
 
 	binary, err := downloadRelease(ctx, c.releaseAPI, asset, buildVersion)
 	if errors.Is(err, errUpToDate) {
-		fmt.Fprintf(c.out, "  %s✓ Already on the latest release%s\n\n", o.green, o.reset)
+		c.ok("Already on the latest release")
 		return nil
 	}
 	if err != nil {
@@ -97,8 +96,8 @@ func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
 			}
 			os.Remove(tmpPath)
 		}
-		fmt.Fprintf(c.out, "  %s✓ Updated %s%s (%s)\n", o.green, execPath, o.reset, fmtBytes(int64(len(binary))))
-		fmt.Fprintf(c.out, "  %sDelete %s once no airpipe is running.%s\n\n", o.dim, old, o.reset)
+		c.ok("Updated %s (%s)", execPath, fmtBytes(int64(len(binary))))
+		c.say("Delete %s once no airpipe is running.", old)
 		return nil
 	}
 
@@ -116,7 +115,7 @@ func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
 		os.Remove(tmpPath)
 	} else {
 		// Need sudo: remove old binary, move new one in
-		fmt.Fprintf(c.out, "  Need sudo to update %s\n", execPath)
+		c.say("Need sudo to update %s", execPath)
 		cmd := exec.Command("sudo", "sh", "-c", `rm -f "$1" && mv "$2" "$1"`, "sh", execPath, tmpPath)
 		cmd.Stdin = c.stdin
 		cmd.Stdout = c.out
@@ -127,7 +126,7 @@ func (c *cli) cmdUpdate(ctx context.Context, args []string) error {
 		}
 	}
 
-	fmt.Fprintf(c.out, "  %s✓ Updated %s%s (%s)\n\n", o.green, execPath, o.reset, fmtBytes(int64(len(binary))))
+	c.ok("Updated %s (%s)", execPath, fmtBytes(int64(len(binary))))
 	return nil
 }
 

@@ -223,7 +223,7 @@ func (c *cli) uploadEncrypted(ctx context.Context, baseURL string, ciphertext []
 	var written int64
 	body, contentType, length, err := uploadBody(ciphertext, clientToken, wd, func(n int) {
 		written += int64(n)
-		c.progress(written, total)
+		c.progress("", false, written, total)
 	})
 	if err != nil {
 		return "", err
@@ -237,7 +237,6 @@ func (c *cli) uploadEncrypted(ctx context.Context, baseURL string, ciphertext []
 
 	resp, err := relayHTTP.Do(req)
 	if err != nil {
-		fmt.Fprintln(c.errw)
 		if cause := context.Cause(ctx); cause != nil && errors.Is(cause, errRelayStalled) {
 			return "", cause
 		}
@@ -254,7 +253,6 @@ func (c *cli) uploadEncrypted(ctx context.Context, baseURL string, ciphertext []
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintln(c.errw)
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", uploadRefusal(resp.StatusCode, strings.TrimSpace(string(text)), info)
 	}
@@ -265,8 +263,6 @@ func (c *cli) uploadEncrypted(ctx context.Context, baseURL string, ciphertext []
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || result.Token == "" {
 		return "", failf(exitRelay, err, "The relay accepted the upload but sent no token. Try again.")
 	}
-
-	fmt.Fprintf(c.out, "\r  %s✓ Uploaded%s                                      \n\n", c.o.green, c.o.reset)
 	return result.Token, nil
 }
 
@@ -348,7 +344,7 @@ func checkMailboxFits(what string, items []mailbox.File, bundle bool, sourceByte
 // fetchMailbox downloads the stored ciphertext for token. It never holds
 // more than the relay's own limit: a larger Content-Length is refused before
 // the body is read, and a body without one is counted on disk first.
-func fetchMailbox(ctx context.Context, baseURL, token string, info relayInfo) ([]byte, error) {
+func (c *cli) fetchMailbox(ctx context.Context, baseURL, token string, info relayInfo) ([]byte, error) {
 	ctx, wd := newWatchdog(ctx, stallTimeout)
 	defer wd.stop()
 	stalled := func(err error) error {
@@ -379,7 +375,13 @@ func fetchMailbox(ctx context.Context, baseURL, token string, info relayInfo) ([
 
 	limit := info.uploadLimit()
 	tooBig := failf(exitTooLarge, nil, "The relay sent more than its own limit of %s per transfer; stopped downloading.", fmtLimit(limit))
-	body := &watchedReader{r: resp.Body, w: wd}
+	var got int64
+	body := &watchedReader{r: resp.Body, w: wd, onRead: func(n int) {
+		got += int64(n)
+		if resp.ContentLength > 0 {
+			c.progress("", false, got, resp.ContentLength)
+		}
+	}}
 
 	if resp.ContentLength > limit {
 		return nil, tooBig

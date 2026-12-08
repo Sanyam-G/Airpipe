@@ -215,7 +215,7 @@ func TestExitCodeForEachKindOfError(t *testing.T) {
 	}
 	c.verbose = true
 	c.report(unreachable("https://relay.example", cause))
-	if !strings.Contains(errw.String(), "cause: dial tcp 192.0.2.1:443: i/o timeout") {
+	if !strings.Contains(errw.String(), "Cause: dial tcp 192.0.2.1:443: i/o timeout") {
 		t.Errorf("--verbose does not show the cause:\n%s", errw.String())
 	}
 }

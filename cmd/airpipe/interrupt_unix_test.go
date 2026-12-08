@@ -102,7 +102,7 @@ func TestSIGINTRemovesTheTempZip(t *testing.T) {
 		os.WriteFile(filepath.Join(folder, name), bytes.Repeat([]byte(name), 100000), 0o644)
 	}
 	p := startCLI(t, srv.URL, "send", "--mode", "p2p", folder)
-	p.waitForOutput(t, "Waiting for receiver")
+	p.waitForOutput(t, "Waiting for the receiver")
 	if got := filesIn(t, p.tmpDir); len(got) != 1 || !strings.HasSuffix(got[0], ".zip") {
 		t.Fatalf("temp folder while waiting: %v", got)
 	}

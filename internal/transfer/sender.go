@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -193,13 +194,14 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 			if err := writeSignalMsg(s.conn, s.key, NewP2PFailMessage(noP2PReason)); err != nil {
 				return nil, fmt.Errorf("signal relay path: %w", err)
 			}
-			fmt.Fprintln(os.Stderr, "transport: ws (p2p disabled)")
+			s.emit(EventRelayChosen, noP2PReason)
 			s.transport = senderTransportWS
 			return s.wsSendWire(), nil
 		}
+		s.emit(EventTryingDirect, "")
 		peer, reads, nerr := negotiateSender(ctx, s.conn, s.key, s.P2POptions)
 		if nerr == nil {
-			fmt.Fprintln(os.Stderr, "transport: p2p")
+			s.emit(EventDirect, "")
 			// From here a receiver that left is only doubted: sending goes
 			// on while the direct connection still takes data.
 			watchPeerLeft(tailReader(reads), func() {
@@ -217,7 +219,12 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 			s.transport = senderTransportP2P
 			return s.peer.Send, nil
 		}
-		fmt.Fprintf(os.Stderr, "transport: ws (p2p failed: %v)\n", nerr)
+		if strings.Contains(nerr.Error(), noP2PReason) {
+			// The receiver switched the direct connection off.
+			s.emit(EventRelayChosen, noP2PReason)
+		} else {
+			s.emit(EventRelayFallback, nerr.Error())
+		}
 		_ = writeSignalMsg(s.conn, s.key, NewP2PFailMessage(nerr.Error()))
 		s.transport = senderTransportWS
 		return s.wsSendWire(), nil

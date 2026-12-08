@@ -358,16 +358,20 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 			if err := writeSignalMsg(r.conn, r.key, NewP2PFailMessage(noP2PReason)); err != nil {
 				return nil, cleanup, nil, fmt.Errorf("signal relay path: %w", err)
 			}
+			r.emit(EventRelayChosen, noP2PReason)
 			return skipSignalling(r.wsReader()), cleanup, nil, nil
 		}
+		r.emit(EventTryingDirect, "")
 		peer, tail, stop, nerr := negotiateReceiver(r.context(), r.conn, r.key, string(first.Payload), r.P2POptions)
 		if nerr != nil {
 			if errors.Is(nerr, ErrPeerP2PFail) {
 				cleanup.NegotiationStop = stop
+				r.emit(EventRelayFallback, nerr.Error())
 				return tail, cleanup, nil, nil
 			}
 			return nil, cleanup, nil, fmt.Errorf("p2p negotiation: %w", nerr)
 		}
+		r.emit(EventDirect, "")
 		stopWatch := r.closeWith(peer.Discard)
 		cleanup.PeerClose = func() {
 			stopWatch()
@@ -378,9 +382,11 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 		return r.peerReader(peer, senderLeft), cleanup, nil, nil
 
 	case MsgTypeP2PFail:
+		r.emit(EventRelayChosen, Printable(string(first.Payload)))
 		return r.wsReader(), cleanup, nil, nil
 
 	case MsgTypeMetadata, MsgTypeChunk, MsgTypeComplete, MsgTypeError:
+		r.emit(EventRelayChosen, "")
 		return r.wsReader(), cleanup, &first, nil
 
 	default:
@@ -532,7 +538,7 @@ func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(rece
 				discarded := part.name
 				part.Abort()
 				part = nil
-				fmt.Fprintf(os.Stderr, "sender restarted mid-transfer, partial file discarded: %s\n", discarded)
+				r.emit(EventSenderRestarted, discarded)
 			}
 			if err := r.reHandshake(msg); err != nil {
 				return "", false, err

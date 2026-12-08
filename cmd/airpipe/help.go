@@ -20,6 +20,7 @@ const usageText = `Usage
 const globalFlagsText = `Flags for every command
   {b}--relay{/} <url>   Use this relay (default ` + defaultRelay + `,
                   or the value of AIRPIPE_RELAY)
+  {b}--quiet{/}         Print only results (stdout) and errors (stderr)
   {b}--verbose{/}       After a failure, also print the underlying error
   {b}-h{/}, {b}--help{/}      Show help for the command
 `
@@ -55,6 +56,14 @@ Environment
   {b}AIRPIPE_NO_P2P=1{/}  The same as --no-p2p on every command
   {b}AIRPIPE_STUN{/}      Comma-separated STUN servers (host:port) for the direct
                     connection, or {b}none{/} to use local network addresses only
+  {b}NO_COLOR{/}          Any value switches colours off
+
+Output
+  On a terminal, airpipe draws a QR code, colours and a progress bar. When
+  a stream is not a terminal (a pipe, a file, TERM=dumb) it prints plain
+  lines instead: status on stderr, one line per step, and results on
+  stdout. {b}send{/} prints "airpipe download <PHRASE>" and the link there;
+  {b}download{/} and {b}receive{/} print one path per saved file.
 
 ` + exitCodesText + `
 Examples
@@ -97,6 +106,7 @@ Flags
                    spaces. An empty line or end of input finishes.
   {b}--no-p2p{/}         Direct only: skip the device-to-device connection and pass
                    the encrypted data through the relay (AIRPIPE_NO_P2P=1)
+  {b}--no-qr{/}          Do not draw the QR code
 
 ` + globalFlagsText + `
 Examples
@@ -134,6 +144,7 @@ Flags
   {b}--stay-open{/}   Keep waiting for more batches after the first (Ctrl+C to stop)
   {b}--no-p2p{/}      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)
+  {b}--no-qr{/}       Do not draw the QR code
 
 ` + globalFlagsText + `
 Examples

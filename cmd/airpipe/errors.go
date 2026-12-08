@@ -121,7 +121,12 @@ func (c *cli) report(err error) int {
 	msg := transfer.EscapeControls(ce.msg)
 	switch ce.code {
 	case exitInterrupted:
-		fmt.Fprintf(c.errw, "\n\n  %sInterrupted.%s\n\n", c.e.dim, c.e.reset)
+		c.clearStatus()
+		if c.errTTY {
+			fmt.Fprintf(c.errw, "\n  %sInterrupted.%s\n\n", c.e.dim, c.e.reset)
+		} else {
+			fmt.Fprintln(c.errw, "Interrupted.")
+		}
 		return ce.code
 	case exitUsage:
 		name := "airpipe"
@@ -135,9 +140,22 @@ func (c *cli) report(err error) int {
 		fmt.Fprintf(c.errw, "Run %s%s --help%s for details.\n", c.e.bold, name, c.e.reset)
 		return ce.code
 	}
-	fmt.Fprintf(c.errw, "\n  %s✗ %s%s\n", c.e.red, msg, c.e.reset)
+	c.clearStatus()
+	cause := ""
 	if c.verbose && ce.cause != nil {
-		fmt.Fprintf(c.errw, "  %scause: %s%s\n", c.e.dim, transfer.EscapeControls(ce.cause.Error()), c.e.reset)
+		cause = transfer.EscapeControls(ce.cause.Error())
+	}
+	if !c.errTTY {
+		// One line, so a log or a script gets the whole error.
+		fmt.Fprintf(c.errw, "Error: %s\n", msg)
+		if cause != "" {
+			fmt.Fprintf(c.errw, "Cause: %s\n", cause)
+		}
+		return ce.code
+	}
+	fmt.Fprintf(c.errw, "\n  %s✗ %s%s\n", c.e.red, msg, c.e.reset)
+	if cause != "" {
+		fmt.Fprintf(c.errw, "  %scause: %s%s\n", c.e.dim, cause, c.e.reset)
 	}
 	fmt.Fprintln(c.errw)
 	return ce.code

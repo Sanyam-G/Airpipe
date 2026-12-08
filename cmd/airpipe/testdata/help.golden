@@ -20,6 +20,7 @@ Commands
 Flags for every command
   --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
                   or the value of AIRPIPE_RELAY)
+  --quiet         Print only results (stdout) and errors (stderr)
   --verbose       After a failure, also print the underlying error
   -h, --help      Show help for the command
 
@@ -29,6 +30,14 @@ Environment
   AIRPIPE_NO_P2P=1  The same as --no-p2p on every command
   AIRPIPE_STUN      Comma-separated STUN servers (host:port) for the direct
                     connection, or none to use local network addresses only
+  NO_COLOR          Any value switches colours off
+
+Output
+  On a terminal, airpipe draws a QR code, colours and a progress bar. When
+  a stream is not a terminal (a pipe, a file, TERM=dumb) it prints plain
+  lines instead: status on stderr, one line per step, and results on
+  stdout. send prints "airpipe download <PHRASE>" and the link there;
+  download and receive print one path per saved file.
 
 Exit codes
   0    done

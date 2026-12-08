@@ -28,6 +28,40 @@ type P2POptions struct {
 	// STUN replaces the built-in STUN list when it is not nil. An empty list
 	// means no STUN server.
 	STUN []string
+	// OnEvent, when set, is called as the path of a transfer is chosen. It
+	// is called from the goroutine that sends or receives.
+	OnEvent func(Event)
+}
+
+// EventKind says what happened on the way to a transfer's path.
+type EventKind int
+
+const (
+	// EventTryingDirect: negotiation of the direct connection started.
+	EventTryingDirect EventKind = iota + 1
+	// EventDirect: the transfer uses the direct connection.
+	EventDirect
+	// EventRelayFallback: the direct connection could not be made and the
+	// transfer passes through the relay. Detail holds the reason.
+	EventRelayFallback
+	// EventRelayChosen: the direct connection was not tried, or was
+	// declined: it is switched off on one side, or the sender offers none.
+	EventRelayChosen
+	// EventSenderRestarted: the sender started over in the middle of a
+	// file. Detail holds the name of the partial file that was discarded.
+	EventSenderRestarted
+)
+
+// Event is one step reported through P2POptions.OnEvent.
+type Event struct {
+	Kind   EventKind
+	Detail string
+}
+
+func (o P2POptions) emit(kind EventKind, detail string) {
+	if o.OnEvent != nil {
+		o.OnEvent(Event{Kind: kind, Detail: detail})
+	}
 }
 
 // noP2PReason is the P2PFail payload sent when the direct path is switched off.

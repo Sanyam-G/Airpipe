@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/p2p"
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
@@ -32,9 +33,19 @@ type cli struct {
 	// is not a terminal.
 	o, e palette
 
-	// stdinTTY says whether a question can be put to a person.
-	stdinTTY bool
-	lines    chan stdinLine
+	// stdinTTY says whether a question can be put to a person. outTTY and
+	// errTTY say whether each stream is a terminal that redraws lines; a
+	// terminal with TERM=dumb counts as not one.
+	stdinTTY, outTTY, errTTY bool
+	lines                    chan stdinLine
+
+	// bar is the progress bar on stderr; busyWidth is the width of a status
+	// line there that has no line end yet.
+	bar       *progressLine
+	busyWidth int
+	// mu serialises writes that share the status line: an upload reports
+	// progress from the HTTP client's goroutine.
+	mu sync.Mutex
 
 	// relay is the relay address: the default, AIRPIPE_RELAY or --relay.
 	relay string
@@ -44,6 +55,10 @@ type cli struct {
 	execPath func() (string, error)
 
 	verbose bool
+	// quiet leaves only results on stdout and errors on stderr.
+	quiet bool
+	// noQR leaves the QR code out of the ready screen.
+	noQR bool
 }
 
 func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) *cli {
@@ -55,17 +70,17 @@ func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) 
 		out:        stdout,
 		errw:       stderr,
 		env:        env,
-		stdinTTY:   isCharDevice(stdin),
+		stdinTTY:   isTerminal(stdin),
 		relay:      defaultRelay,
 		releaseAPI: latestReleaseAPI,
 		execPath:   os.Executable,
 	}
-	if isCharDevice(stdout) {
-		c.o = ansiPalette
-	}
-	if isCharDevice(stderr) {
-		c.e = ansiPalette
-	}
+	dumb := env("TERM") == "dumb"
+	c.outTTY = isTerminal(stdout) && !dumb
+	c.errTTY = isTerminal(stderr) && !dumb
+	c.o = colourFor(stdout, env)
+	c.e = colourFor(stderr, env)
+	c.bar = newProgressLine(stderr, c.e, c.errTTY)
 	if v := strings.TrimSpace(env("AIRPIPE_RELAY")); v != "" {
 		c.relay = v
 	}
@@ -81,16 +96,6 @@ func (c *cli) run(ctx context.Context, args []string) int {
 	return c.report(c.dispatch(ctx, args))
 }
 
-// isCharDevice reports whether f is a terminal-like device.
-func isCharDevice(f any) bool {
-	file, ok := f.(*os.File)
-	if !ok {
-		return false
-	}
-	st, err := file.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
-
 // flagSet returns a flag set for one command with the flags every command
 // takes, so they work before and after the command name.
 func (c *cli) flagSet(name string) *flag.FlagSet {
@@ -99,6 +104,7 @@ func (c *cli) flagSet(name string) *flag.FlagSet {
 	fs.Usage = func() {}
 	fs.StringVar(&c.relay, "relay", c.relay, "")
 	fs.BoolVar(&c.verbose, "verbose", c.verbose, "")
+	fs.BoolVar(&c.quiet, "quiet", c.quiet, "")
 	return fs
 }
 

@@ -13,6 +13,7 @@ Flags
 Flags for every command
   --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,
                   or the value of AIRPIPE_RELAY)
+  --quiet         Print only results (stdout) and errors (stderr)
   --verbose       After a failure, also print the underlying error
   -h, --help      Show help for the command
 
