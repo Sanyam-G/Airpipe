@@ -21,6 +21,9 @@ type progressLine struct {
 	p       palette
 	enabled bool
 	now     func() time.Time
+	// cols, when set, gives the width of the terminal, so the line never
+	// wraps: a wrapped line cannot be redrawn in place.
+	cols func() int
 
 	label    string    // the file being drawn
 	started  bool      // a file is in progress
@@ -82,22 +85,42 @@ func (l *progressLine) draw(done, total int64) {
 	if total > 0 {
 		frac = float64(done) / float64(total)
 	}
-	filled := int(frac * progressBarCells)
-	if filled > progressBarCells {
-		filled = progressBarCells
-	}
-	text := fmt.Sprintf("%3.0f%%  %s/%s", frac*100, fmtBytes(done), fmtBytes(total))
+	percent := fmt.Sprintf("%3.0f%%", frac*100)
+	text := percent + fmt.Sprintf("  %s/%s", fmtBytes(done), fmtBytes(total))
+	short := text
 	if l.rate > 0 {
 		text += fmt.Sprintf("  %s/s  %s left", fmtBytes(int64(l.rate)), fmtClock(time.Duration(float64(total-done)/l.rate*float64(time.Second))))
 	}
-	plain := 5 + progressBarCells + len(text) // "  [" + cells + "] " + text
+	// "  [" + cells + "] " + text. In a narrow window the bar shrinks and
+	// then goes, then the rate, then the sizes.
+	cells := progressBarCells
+	if l.cols != nil {
+		width := l.cols() - 1
+		if 2+len(text) > width {
+			text = short
+		}
+		if 2+len(text) > width {
+			text = percent
+		}
+		if room := width - 5 - len(text); room < cells {
+			cells = room
+		}
+	}
+	bar, plain := "", 2+len(text)
+	if cells >= 5 {
+		filled := int(frac * float64(cells))
+		if filled > cells {
+			filled = cells
+		}
+		bar = "[" + l.p.brand + strings.Repeat("█", filled) + l.p.reset + strings.Repeat("░", cells-filled) + "] "
+		plain += cells + 3
+	}
 	pad := ""
 	if l.width > plain {
 		pad = strings.Repeat(" ", l.width-plain)
 	}
 	l.width = plain
-	fmt.Fprintf(l.w, "\r  [%s%s%s%s] %s%s%s%s", l.p.brand, strings.Repeat("█", filled), l.p.reset,
-		strings.Repeat("░", progressBarCells-filled), l.p.dim, text, l.p.reset, pad)
+	fmt.Fprintf(l.w, "\r  %s%s%s%s%s", bar, l.p.dim, text, l.p.reset, pad)
 }
 
 // clear removes the bar from the screen. It overwrites with spaces, which

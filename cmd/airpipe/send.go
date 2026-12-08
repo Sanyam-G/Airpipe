@@ -36,6 +36,7 @@ func (c *cli) cmdSend(ctx context.Context, args []string) error {
 	stayOpen := fs.Bool("stay-open", false, "")
 	noP2P := fs.Bool("no-p2p", false, "")
 	fs.BoolVar(&c.noQR, "no-qr", false, "")
+	fs.BoolVar(&c.showLink, "link", false, "")
 	files, err := c.parse(fs, args)
 	if err != nil {
 		return err
@@ -303,9 +304,11 @@ func (c *cli) sendMailbox(ctx context.Context, httpRelay string, paths []string,
 	}
 	c.ok("Uploaded %s (%s)", what, fmtBytes(int64(len(ciphertext))))
 
-	c.displayPassphrase(phrase, httpRelay, token, derivedKey)
-	c.say("Encrypted end to end. The relay keeps it for %s.", info.expiryText())
-	c.gap()
+	note := fmt.Sprintf("Stored on the relay for %s, encrypted end to end.", info.expiryText())
+	c.displayPassphrase(phrase, httpRelay, token, derivedKey, []string{note}, 0)
+	if !c.screen() {
+		c.say("%s", note)
+	}
 	return nil
 }
 
@@ -334,7 +337,7 @@ func (c *cli) sendP2P(ctx context.Context, wsRelay, httpRelay string, items []tr
 	if len(items) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
-	c.displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
+	c.displayPassphrase(phrase, httpRelay, derivedToken, derivedKey, nil, 1)
 	c.say("Waiting for the receiver (up to %s)...", durationText(wait))
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)

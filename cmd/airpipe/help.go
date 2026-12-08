@@ -59,7 +59,9 @@ Environment
   {b}NO_COLOR{/}          Any value switches colours off
 
 Output
-  On a terminal, airpipe draws a QR code, colours and a progress bar. When
+  On a terminal, airpipe draws a QR code, colours and a progress bar. The
+  QR code needs a window of about 47 columns and 30 rows; in a smaller one
+  the link is printed in its place. When
   a stream is not a terminal (a pipe, a file, TERM=dumb) it prints plain
   lines instead: status on stderr, one line per step, and results on
   stdout. {b}send{/} prints "airpipe download <PHRASE>" and the link there;
@@ -107,6 +109,7 @@ Flags
   {b}--no-p2p{/}         Direct only: skip the device-to-device connection and pass
                    the encrypted data through the relay (AIRPIPE_NO_P2P=1)
   {b}--no-qr{/}          Do not draw the QR code
+  {b}--link{/}           Also print the link the QR code holds
 
 ` + globalFlagsText + `
 Examples
@@ -145,6 +148,7 @@ Flags
   {b}--no-p2p{/}      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)
   {b}--no-qr{/}       Do not draw the QR code
+  {b}--link{/}        Also print the link the QR code holds
 
 ` + globalFlagsText + `
 Examples

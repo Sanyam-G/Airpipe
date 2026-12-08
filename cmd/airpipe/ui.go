@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
+
+	"golang.org/x/term"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
 	"github.com/Sanyam-G/Airpipe/v5/internal/qr"
@@ -137,31 +140,129 @@ func (c *cli) banner(mode string) {
 	fmt.Fprintf(c.errw, "  %s%s             %s      |_|    %s%s%s\n\n", p.bold, p.brand, p.reset, p.dim, mode, p.reset)
 }
 
-func (c *cli) passphraseBox(phrase string) {
-	p := c.o
-	fmt.Fprintf(c.out, "  %s%s╔══════════════════════════════════════════╗%s\n", p.bold, p.brand, p.reset)
-	fmt.Fprintf(c.out, "  %s%s║  %-40s║%s\n", p.bold, p.brand, phrase, p.reset)
-	fmt.Fprintf(c.out, "  %s%s╚══════════════════════════════════════════╝%s\n\n", p.bold, p.brand, p.reset)
+// ready is what the screen shows while a transfer waits for the other side.
+type ready struct {
+	phrase string
+	// link is the address the QR code holds.
+	link string
+	// hint says what to do with the code and the passphrase.
+	hint string
+	// notes are further lines above the passphrase.
+	notes []string
+	// command, when set, is printed last: what the other side runs.
+	command string
 }
 
-// displayPassphrase prints how the receiver gets the transfer. The line
-// "airpipe download <PHRASE>" is always on stdout: scripts read it.
-func (c *cli) displayPassphrase(phrase, httpRelay, token string, key []byte) {
+// boxWidth is the width of the passphrase box with its indent.
+const boxWidth = 46
+
+// readyLines lays the ready screen out for a terminal of cols by rows. The
+// QR code comes first, then the passphrase box, then the command, so what a
+// person reads out or types is the last thing printed and never scrolls
+// away. When the window cannot hold the code together with the passphrase,
+// the code is left out and the link is printed in its place. below is the
+// number of rows the caller prints under the screen.
+func (c *cli) readyLines(r ready, cols, rows, below int) []string {
+	p := c.o
+	box := []string{
+		fmt.Sprintf("  %s%s╔══════════════════════════════════════════╗%s", p.bold, p.brand, p.reset),
+		fmt.Sprintf("  %s%s║  %-40s║%s", p.bold, p.brand, r.phrase, p.reset),
+		fmt.Sprintf("  %s%s╚══════════════════════════════════════════╝%s", p.bold, p.brand, p.reset),
+	}
+	var text []string
+	if r.hint != "" {
+		text = append(text, "  "+r.hint)
+	}
+	for _, n := range r.notes {
+		text = append(text, "  "+p.dim+n+p.reset)
+	}
+	link := fmt.Sprintf("  %sLink:%s %s", p.dim, p.reset, r.link)
+	if c.showLink {
+		text = append(text, link)
+	}
+	var last []string
+	if r.command != "" {
+		last = []string{fmt.Sprintf("  On a computer: %s%s%s", p.bold, r.command, p.reset)}
+	}
+	join := func(parts ...[]string) []string {
+		var out []string
+		for _, part := range parts {
+			out = append(out, part...)
+		}
+		return out
+	}
+
+	if c.noQR {
+		return join([]string{""}, text, box, last)
+	}
+	code, err := qr.Lines(r.link)
+	if err != nil {
+		return join([]string{""}, text, []string{link}, box, last)
+	}
+	for i := range code {
+		code[i] = "  " + code[i]
+	}
+	wide := cols >= len([]rune(code[0])) && cols >= boxWidth
+	// One row stays free for the cursor.
+	fixed := len(box) + len(last) + below + 1
+	switch {
+	case wide && rows >= 1+len(code)+len(text)+fixed:
+		return join([]string{""}, code, text, box, last)
+	case wide && rows >= len(code)+fixed:
+		// A tight fit: the code, the passphrase and the command only.
+		return join(code, box, last)
+	}
+	small := fmt.Sprintf("  %sThis window is too small for the QR code (it needs %d columns and %d rows).%s",
+		p.dim, len([]rune(code[0])), len(code)+fixed, p.reset)
+	if c.showLink {
+		return join([]string{""}, []string{small}, text, box, last)
+	}
+	return join([]string{""}, []string{small, link}, text, box, last)
+}
+
+// showReady prints the ready screen on a terminal, or the lines a script
+// reads when stdout is not one.
+func (c *cli) showReady(r ready, scriptLines []string, below int) {
 	c.clearStatus()
-	url := fmt.Sprintf("%s/d/%s#%s", httpRelay, token, crypto.KeyToBase64(key))
 	if !c.screen() {
-		fmt.Fprintf(c.out, "airpipe download %s\n%s\n", phrase, url)
+		for _, l := range scriptLines {
+			fmt.Fprintln(c.out, l)
+		}
 		return
 	}
-	p := c.o
-	fmt.Fprintln(c.out)
-	c.passphraseBox(phrase)
-	fmt.Fprintf(c.out, "  Tell them: %s%s%s\n", p.bold, httpRelay, p.reset)
-	fmt.Fprintf(c.out, "  Or run:    %sairpipe download %s%s\n", p.bold, phrase, p.reset)
-	if !c.noQR {
-		qr.GenerateTerminal(c.out, url)
+	cols, rows := c.termSize()
+	for _, l := range c.readyLines(r, cols, rows, below) {
+		fmt.Fprintln(c.out, l)
 	}
-	fmt.Fprintf(c.out, "\n  %sDirect link:%s %s\n\n", p.dim, p.reset, url)
+}
+
+// termSize is the size of the terminal behind stdout, or 80 by 24 when it
+// cannot be read.
+func (c *cli) termSize() (cols, rows int) {
+	if c.size != nil {
+		return c.size()
+	}
+	if f, ok := c.out.(*os.File); ok {
+		if w, h, err := term.GetSize(int(f.Fd())); err == nil && w > 0 && h > 0 {
+			return w, h
+		}
+	}
+	return 80, 24
+}
+
+// displayPassphrase prints how the receiver gets a transfer. The line
+// "airpipe download <PHRASE>" is always on stdout: scripts read it. below
+// is the number of status rows that follow.
+func (c *cli) displayPassphrase(phrase, httpRelay, token string, key []byte, notes []string, below int) {
+	url := fmt.Sprintf("%s/d/%s#%s", httpRelay, token, crypto.KeyToBase64(key))
+	command := "airpipe download " + phrase
+	c.showReady(ready{
+		phrase:  phrase,
+		link:    url,
+		hint:    "Scan the code, or type the passphrase at " + httpRelay,
+		notes:   notes,
+		command: command,
+	}, []string{command, url}, below)
 }
 
 // saved prints one received file: its path alone for a script, a marked

@@ -9,6 +9,7 @@ Flags
   --no-p2p      Skip the device-to-device connection and receive through the
                 relay (or set AIRPIPE_NO_P2P=1)
   --no-qr       Do not draw the QR code
+  --link        Also print the link the QR code holds
 
 Flags for every command
   --relay <url>   Use this relay (default https://airpipe.sanyamgarg.com,

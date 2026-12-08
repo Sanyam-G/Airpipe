@@ -104,7 +104,7 @@ func TestPlainOutputMailbox(t *testing.T) {
 	if len(out) != 2 || !downloadLine.MatchString(out[0]) || !strings.HasPrefix(out[1], srv.URL+"/d/") {
 		t.Fatalf("send stdout:\n%s", send.stdout)
 	}
-	if got := lines(send.stderr); len(got) != 2 || !strings.HasPrefix(got[0], "Uploaded report.bin (") || !strings.Contains(got[1], "keeps it for 10 minutes") {
+	if got := lines(send.stderr); len(got) != 2 || !strings.HasPrefix(got[0], "Uploaded report.bin (") || got[1] != "Stored on the relay for 10 minutes, encrypted end to end." {
 		t.Fatalf("send stderr:\n%s", send.stderr)
 	}
 
@@ -298,6 +298,145 @@ func TestProgressLine(t *testing.T) {
 	} {
 		if got := fmtClock(d); got != want {
 			t.Errorf("fmtClock(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// screenCLI is a cli whose stdout counts as a terminal of the given size.
+func screenCLI(out *lockedBuffer, cols, rows int) *cli {
+	c := newCLI(strings.NewReader(""), out, out, nil)
+	c.outTTY, c.errTTY = true, true
+	c.size = func() (int, int) { return cols, rows }
+	return c
+}
+
+// screenRows counts the rows text takes in a terminal cols wide, wrapped
+// lines included.
+func screenRows(text string, cols int) int {
+	rows := 0
+	for _, l := range lines(text) {
+		rows += 1 + (max(len([]rune(l)), 1)-1)/cols
+	}
+	return rows
+}
+
+const (
+	readyPhrase = "DUSK PINE ECHO GUST 42"
+	readyToken  = "b83ce7667933ba0d3e84f2dfd3ffb6fd"
+)
+
+var readyKey = bytes.Repeat([]byte{0x5a}, 32)
+
+func hasQR(text string) bool {
+	return strings.Contains(text, "▄▄▄▄▄") || strings.Contains(text, "█▀▀▀")
+}
+
+func TestReadyScreenLayout(t *testing.T) {
+	show := func(cols, rows int, change func(*cli)) string {
+		var out lockedBuffer
+		c := screenCLI(&out, cols, rows)
+		if change != nil {
+			change(c)
+		}
+		c.displayPassphrase(readyPhrase, defaultRelay, readyToken, readyKey, []string{"Stored on the relay for 10 minutes, encrypted end to end."}, 0)
+		return out.String()
+	}
+	lastLine := func(text string) string {
+		all := lines(text)
+		return all[len(all)-1]
+	}
+	const command = "airpipe download " + readyPhrase
+	const boxRow = "║  DUSK PINE ECHO GUST 42                  ║"
+
+	// 80 x 24: no room for the code next to the passphrase.
+	small := show(80, 24, nil)
+	if hasQR(small) {
+		t.Errorf("80x24 draws a QR code:\n%s", small)
+	}
+	if rows := screenRows(small, 80); rows > 24 {
+		t.Errorf("80x24 screen takes %d rows:\n%s", rows, small)
+	}
+	for _, want := range []string{boxRow, command, "too small for the QR code", defaultRelay + "/d/" + readyToken + "#"} {
+		if !strings.Contains(small, want) {
+			t.Errorf("80x24 screen has no %q:\n%s", want, small)
+		}
+	}
+	if !strings.HasSuffix(lastLine(small), command) {
+		t.Errorf("80x24: last line %q", lastLine(small))
+	}
+
+	// 100 x 40: the code, then the box, then the command as the last line.
+	big := show(100, 40, nil)
+	if !hasQR(big) {
+		t.Fatalf("100x40 has no QR code:\n%s", big)
+	}
+	if !strings.HasSuffix(lastLine(big), command) {
+		t.Errorf("100x40: last line %q", lastLine(big))
+	}
+	if qrAt, boxAt := strings.Index(big, "▄▄▄▄▄"), strings.Index(big, boxRow); qrAt > boxAt {
+		t.Errorf("the box comes before the code:\n%s", big)
+	}
+	if rows := screenRows(big, 100); rows > 39 {
+		t.Errorf("100x40 screen takes %d rows", rows)
+	}
+	if strings.Contains(big, "/d/"+readyToken) {
+		t.Errorf("the long link is printed without --link:\n%s", big)
+	}
+	for _, want := range []string{"Scan the code, or type the passphrase at " + defaultRelay, "Stored on the relay for 10 minutes"} {
+		if !strings.Contains(big, want) {
+			t.Errorf("100x40 screen has no %q", want)
+		}
+	}
+
+	// 80 x 30: a tight fit keeps the code, the box and the command.
+	tight := show(80, 30, nil)
+	if !hasQR(tight) || !strings.HasSuffix(lastLine(tight), command) || screenRows(tight, 80) > 29 {
+		t.Errorf("80x30:\n%s", tight)
+	}
+	// Too narrow for the code.
+	if narrow := show(40, 50, nil); hasQR(narrow) || !strings.Contains(narrow, command) {
+		t.Errorf("40x50:\n%s", narrow)
+	}
+	// --link adds the link, --no-qr removes the code without a notice.
+	if withLink := show(100, 40, func(c *cli) { c.showLink = true }); !strings.Contains(withLink, "Link: "+defaultRelay+"/d/"+readyToken+"#") {
+		t.Errorf("--link:\n%s", withLink)
+	}
+	noQR := show(100, 40, func(c *cli) { c.noQR = true })
+	if hasQR(noQR) || strings.Contains(noQR, "too small") || !strings.Contains(noQR, boxRow) {
+		t.Errorf("--no-qr:\n%s", noQR)
+	}
+
+	// Not a terminal: the two lines a script reads, whatever the size.
+	var out lockedBuffer
+	c := newCLI(strings.NewReader(""), &out, &out, nil)
+	c.displayPassphrase(readyPhrase, defaultRelay, readyToken, readyKey, nil, 0)
+	if got := lines(out.String()); len(got) != 2 || got[0] != command || !strings.HasPrefix(got[1], defaultRelay+"/d/") {
+		t.Errorf("script form:\n%s", out.String())
+	}
+}
+
+// The bar never takes more columns than the window has.
+func TestProgressLineFitsNarrowWindows(t *testing.T) {
+	for _, cols := range []int{120, 80, 60, 40, 20} {
+		var buf bytes.Buffer
+		clock := &fakeClock{t: time.Unix(1700000000, 0)}
+		bar := newProgressLine(&buf, palette{}, true)
+		bar.now = clock.now
+		bar.cols = func() int { return cols }
+		for i := 1; i <= 5; i++ {
+			clock.advance(time.Second)
+			bar.update("", false, int64(i)*(50<<20), 499<<20)
+		}
+		for _, frame := range strings.Split(buf.String(), "\r") {
+			if n := len([]rune(frame)); n >= cols {
+				t.Errorf("%d columns: a frame of %d: %q", cols, n, frame)
+			}
+		}
+		if cols >= 80 && !strings.Contains(buf.String(), "█") {
+			t.Errorf("%d columns: no bar", cols)
+		}
+		if cols == 20 && strings.Contains(buf.String(), "left") {
+			t.Errorf("%d columns: the rate and the time were kept: %q", cols, buf.String())
 		}
 	}
 }

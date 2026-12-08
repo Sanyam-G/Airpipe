@@ -33,7 +33,9 @@ Environment
   NO_COLOR          Any value switches colours off
 
 Output
-  On a terminal, airpipe draws a QR code, colours and a progress bar. When
+  On a terminal, airpipe draws a QR code, colours and a progress bar. The
+  QR code needs a window of about 47 columns and 30 rows; in a smaller one
+  the link is printed in its place. When
   a stream is not a terminal (a pipe, a file, TERM=dumb) it prints plain
   lines instead: status on stderr, one line per step, and results on
   stdout. send prints "airpipe download <PHRASE>" and the link there;

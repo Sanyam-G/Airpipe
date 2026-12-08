@@ -7,7 +7,6 @@ import (
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
 	"github.com/Sanyam-G/Airpipe/v5/internal/passphrase"
-	"github.com/Sanyam-G/Airpipe/v5/internal/qr"
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
@@ -24,6 +23,7 @@ func (c *cli) receiveFlagSet(name string) (*receiveFlags, func(args []string) ([
 	fs.BoolVar(&f.noP2P, "no-p2p", false, "")
 	if name == "receive" {
 		fs.BoolVar(&c.noQR, "no-qr", false, "")
+		fs.BoolVar(&c.showLink, "link", false, "")
 	}
 	return &f, func(args []string) ([]string, error) { return c.parse(fs, args) }
 }
@@ -64,20 +64,16 @@ func (c *cli) cmdReceive(ctx context.Context, args []string) error {
 	url := fmt.Sprintf("%s/u/%s#%s", httpRelay, token, crypto.KeyToBase64(key))
 
 	c.banner("receive")
-	if c.screen() {
-		o := c.o
-		fmt.Fprintf(c.out, "  Destination: %s%s%s\n\n", o.bold, destDir, o.reset)
-		c.passphraseBox(phrase)
-		fmt.Fprintf(c.out, "  Tell the sender: type this at %s%s%s\n", o.bold, httpRelay, o.reset)
-		if !c.noQR {
-			qr.GenerateTerminal(c.out, url)
-		}
-		fmt.Fprintf(c.out, "\n  %s%s%s\n\n", o.brand, url, o.reset)
-	} else {
-		// For a script: the passphrase, then the link, then one path per
-		// saved file.
-		fmt.Fprintf(c.out, "%s\n%s\n", phrase, url)
+	if c.errTTY {
+		c.say("Destination: %s", destDir)
 	}
+	// For a script: the passphrase, then the link, then one path per saved
+	// file.
+	c.showReady(ready{
+		phrase: phrase,
+		link:   url,
+		hint:   "The sender scans the code, or types the passphrase at " + httpRelay,
+	}, []string{phrase, url}, 1)
 	if flags.stayOpen {
 		c.say("Waiting for the sender (up to %s); more batches are accepted until Ctrl+C...", durationText(wait))
 	} else {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/p2p"
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
+	"golang.org/x/term"
 )
 
 const (
@@ -59,6 +60,10 @@ type cli struct {
 	quiet bool
 	// noQR leaves the QR code out of the ready screen.
 	noQR bool
+	// showLink prints the long link on the ready screen as well.
+	showLink bool
+	// size, when set, replaces the terminal size (tests).
+	size func() (cols, rows int)
 }
 
 func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) *cli {
@@ -81,6 +86,14 @@ func newCLI(stdin io.Reader, stdout, stderr io.Writer, env func(string) string) 
 	c.o = colourFor(stdout, env)
 	c.e = colourFor(stderr, env)
 	c.bar = newProgressLine(stderr, c.e, c.errTTY)
+	if f, ok := stderr.(*os.File); ok && c.errTTY {
+		c.bar.cols = func() int {
+			if w, _, err := term.GetSize(int(f.Fd())); err == nil && w > 0 {
+				return w
+			}
+			return 80
+		}
+	}
 	if v := strings.TrimSpace(env("AIRPIPE_RELAY")); v != "" {
 		c.relay = v
 	}
