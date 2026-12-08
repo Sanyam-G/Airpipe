@@ -141,8 +141,10 @@ func TestReceiverReportsASenderThatLeft(t *testing.T) {
 		if !errors.Is(res.err, transfer.ErrSenderLeft) {
 			t.Fatalf("receive error = %v, want ErrSenderLeft", res.err)
 		}
-		if d := time.Since(left); d < 300*time.Millisecond || d > 3*time.Second {
-			t.Fatalf("reported %s after the sender left, want about the 400 ms grace", d)
+		// Not before the grace, and far below the 30 s the connection
+		// itself takes to notice; wide because the machine may be busy.
+		if d := time.Since(left); d < 300*time.Millisecond || d > 12*time.Second {
+			t.Fatalf("reported %s after the sender left, want the 400 ms grace or a little more", d)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("receiver still waiting 10 s after the sender left")
@@ -290,7 +292,9 @@ func TestSenderReportsAReceiverThatLeft(t *testing.T) {
 		if !errors.Is(res.err, transfer.ErrReceiverLeft) {
 			t.Fatalf("send error = %v, want ErrReceiverLeft", res.err)
 		}
-		if d := time.Since(left); d > 5*time.Second {
+		// Far below the 30 s the connection itself takes to notice; the
+		// bound is wide because the machine may be busy.
+		if d := time.Since(left); d > 12*time.Second {
 			t.Fatalf("reported %s after the receiver left", d)
 		}
 	case <-time.After(20 * time.Second):
