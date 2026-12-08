@@ -132,7 +132,7 @@ func cmdDownload(relay string, args []string) error {
 	for _, ent := range entries {
 		safe, err := transfer.SafeFilename(ent.Name)
 		if err != nil {
-			return fmt.Errorf("unsafe filename %q: %w", ent.Name, err)
+			return fmt.Errorf("unsafe filename in mailbox: %w", err)
 		}
 		savePath, err := transfer.SaveFile(destDir, safe, ent.Content)
 		if err != nil {

@@ -171,7 +171,7 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 				_ = peer.AddICECandidate(r.msg.Payload)
 			case MsgTypeP2PFail:
 				peer.Close()
-				return nil, fmt.Errorf("peer reported p2p failure: %s", string(r.msg.Payload))
+				return nil, fmt.Errorf("peer reported p2p failure: %s", Printable(string(r.msg.Payload)))
 			}
 		case <-negCtx.Done():
 			peer.Close()

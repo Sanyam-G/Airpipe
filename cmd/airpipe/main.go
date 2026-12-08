@@ -71,7 +71,8 @@ func main() {
 	}
 
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\n  %s✗ Error: %v%s\n\n", colorRed, err, colorReset)
+		// Errors can quote the other side or the relay; show control bytes escaped.
+		fmt.Fprintf(os.Stderr, "\n  %s✗ Error: %s%s\n\n", colorRed, transfer.EscapeControls(err.Error()), colorReset)
 		os.Exit(1)
 	}
 }

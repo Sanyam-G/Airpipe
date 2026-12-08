@@ -7,34 +7,12 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
 	"github.com/Sanyam-G/Airpipe/v5/internal/p2p"
 	"github.com/gorilla/websocket"
 )
-
-func SafeFilename(raw string) (string, error) {
-	if raw == "" {
-		return "", fmt.Errorf("empty filename")
-	}
-	if strings.ContainsRune(raw, 0) {
-		return "", fmt.Errorf("filename contains null byte")
-	}
-	if strings.ContainsAny(raw, `/\`) {
-		return "", fmt.Errorf("filename contains path separator: %q", raw)
-	}
-	if raw == "." || raw == ".." {
-		return "", fmt.Errorf("invalid filename: %q", raw)
-	}
-	// filepath.Clean rewrites inputs like ". " or " .."
-	if filepath.Clean(raw) != raw {
-		return "", fmt.Errorf("invalid filename: %q", raw)
-	}
-	return raw, nil
-}
 
 type msgReader func() (Message, error)
 
@@ -439,7 +417,7 @@ func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(rece
 		switch msg.Type {
 		case MsgTypeMetadata:
 			if part != nil {
-				return "", false, fmt.Errorf("sender started a second file before %q finished", metadata.Filename)
+				return "", false, fmt.Errorf("sender started a second file before %s finished", part.name)
 			}
 			meta, err := ParseMetadata(msg.Payload)
 			if err != nil {
@@ -487,14 +465,15 @@ func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(rece
 			}
 			return destPath, true, nil
 		case MsgTypeError:
-			return "", false, fmt.Errorf("sender error: %s", string(msg.Payload))
+			return "", false, fmt.Errorf("sender error: %s", Printable(string(msg.Payload)))
 		case MsgTypeSessionEnd:
 			return "", false, fmt.Errorf("session end before file finished")
 		case MsgTypeVersion:
 			if part != nil {
+				discarded := part.name
 				part.Abort()
 				part = nil
-				fmt.Fprintf(os.Stderr, "sender restarted mid-transfer, partial file discarded: %s\n", metadata.Filename)
+				fmt.Fprintf(os.Stderr, "sender restarted mid-transfer, partial file discarded: %s\n", discarded)
 			}
 			if err := r.reHandshake(msg); err != nil {
 				return "", false, err
