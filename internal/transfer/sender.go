@@ -24,6 +24,8 @@ const (
 )
 
 type Sender struct {
+	P2POptions
+
 	relayURL  string
 	token     string
 	key       []byte
@@ -136,7 +138,7 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 	case senderTransportWS:
 		return s.wsSendWire(), nil
 	case senderTransportIdle:
-		peer, nerr := negotiateSender(ctx, s.conn, s.key)
+		peer, nerr := negotiateSender(ctx, s.conn, s.key, s.P2POptions)
 		if nerr == nil {
 			fmt.Fprintln(os.Stderr, "transport: p2p")
 			if sigErr := writeSignalMsg(s.conn, s.key, NewP2PReadyMessage()); sigErr != nil {

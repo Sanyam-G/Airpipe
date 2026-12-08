@@ -42,6 +42,8 @@ type msgReader func() (Message, error)
 var errSenderRestarted = errors.New("sender restarted")
 
 type Receiver struct {
+	P2POptions
+
 	relayURL string
 	token    string
 	key      []byte
@@ -349,7 +351,7 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 
 	switch first.Type {
 	case MsgTypeSDPOffer:
-		peer, tail, stop, nerr := negotiateReceiver(context.Background(), r.conn, r.key, string(first.Payload))
+		peer, tail, stop, nerr := negotiateReceiver(context.Background(), r.conn, r.key, string(first.Payload), r.P2POptions)
 		if nerr != nil {
 			if errors.Is(nerr, ErrPeerP2PFail) {
 				cleanup.NegotiationStop = stop

@@ -311,9 +311,7 @@ func TestP2PFail_TwoFilesOverWS(t *testing.T) {
 
 // receiver hits its own NegotiateTimeout before any P2P_FAIL arrives (same-host race).
 func TestReceiverFallback_OwnTimeout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for NegotiateTimeout")
-	}
+	const negotiateTimeout = 300 * time.Millisecond
 
 	relay := startTestRelay(t)
 	defer relay.Close()
@@ -336,6 +334,7 @@ func TestReceiverFallback_OwnTimeout(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		r := transfer.NewReceiver(relayURL, token, key)
+		r.NegotiateTimeout = negotiateTimeout
 		if err := r.ConnectLive(); err != nil {
 			recvErr = err
 			return
@@ -380,7 +379,7 @@ func TestReceiverFallback_OwnTimeout(t *testing.T) {
 	write(transfer.NewSDPOfferMessage(sdp))
 
 	// wait past NegotiateTimeout without sending P2P_FAIL
-	time.Sleep(transfer.NegotiateTimeout + time.Second)
+	time.Sleep(negotiateTimeout + 300*time.Millisecond)
 
 	const chunk = 64 * 1024
 	meta, err := transfer.NewMetadataMessage(filename, int64(len(content)), (len(content)+chunk-1)/chunk)

@@ -13,7 +13,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const NegotiateTimeout = 15 * time.Second
+// DefaultNegotiateTimeout is how long either side waits for the direct
+// connection before it uses the relay path.
+const DefaultNegotiateTimeout = 15 * time.Second
+
+// P2POptions are the direct-connection settings shared by Sender and Receiver.
+type P2POptions struct {
+	// NegotiateTimeout bounds the wait for the direct connection. Zero means
+	// DefaultNegotiateTimeout.
+	NegotiateTimeout time.Duration
+}
+
+func (o P2POptions) negotiateTimeout() time.Duration {
+	if o.NegotiateTimeout > 0 {
+		return o.NegotiateTimeout
+	}
+	return DefaultNegotiateTimeout
+}
 
 var ErrPeerP2PFail = errors.New("peer p2p fail")
 
@@ -62,8 +78,9 @@ func startWSReader(conn *websocket.Conn, key []byte, stopCh <-chan struct{}) <-c
 	return out
 }
 
-func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte) (*p2p.Peer, error) {
-	negCtx, cancel := context.WithTimeout(ctx, NegotiateTimeout)
+func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts P2POptions) (*p2p.Peer, error) {
+	timeout := opts.negotiateTimeout()
+	negCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	peer, err := p2p.NewPeer(p2p.RoleOfferer)
@@ -115,7 +132,7 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte) (*p2
 		case <-openCh:
 			if !peer.IsOpen() {
 				peer.Close()
-				return nil, fmt.Errorf("datachannel did not open within %s", NegotiateTimeout)
+				return nil, fmt.Errorf("datachannel did not open within %s", timeout)
 			}
 			cancel()
 			<-trickleDone
@@ -148,8 +165,8 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte) (*p2
 	}
 }
 
-func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, offerSDP string) (*p2p.Peer, msgReader, func(), error) {
-	negCtx, cancel := context.WithTimeout(ctx, NegotiateTimeout)
+func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, offerSDP string, opts P2POptions) (*p2p.Peer, msgReader, func(), error) {
+	negCtx, cancel := context.WithTimeout(ctx, opts.negotiateTimeout())
 	defer cancel()
 
 	peer, err := p2p.NewPeer(p2p.RoleAnswerer)
