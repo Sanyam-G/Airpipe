@@ -520,3 +520,19 @@ input[type=file] { display: none; }
 
 /* override the inherited .hero-phrase styles for the cleaner landing */
 
+/* list of likely causes on the "no transfer found" state */
+.cause-list {
+  font-family: var(--sans);
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--fg);
+  margin: 0 0 22px 0;
+  padding-left: 1.2em;
+  max-width: 64ch;
+}
+.cause-list li { margin-bottom: 6px; }
+.cause-list li::marker { color: var(--accent); }
+
+/* an error sentence in the file-name box: break between words, and inside
+   one only when it is longer than the line (a long file name) */
+.filename.message { word-break: normal; overflow-wrap: anywhere; }

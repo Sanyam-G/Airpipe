@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20260510b">
+<link rel="stylesheet" href="/static/style.css?v=20261208b">
 </head>
 <body>
 
@@ -85,10 +85,27 @@
     </div>
   </section>
 
+  <section id="notfound" class="block hidden">
+    <h2 style="color:var(--accent)">No transfer found</h2>
+    <p class="block-sub">Nothing is stored under this passphrase and no sender is waiting with it. The likely causes:</p>
+    <ul class="cause-list">
+      <li id="nf-expiry">It expired. Stored files last 10 minutes.</li>
+      <li>The sender closed AirPipe, or has not started yet.</li>
+      <li>A word or the number is mistyped.</li>
+    </ul>
+    <p class="block-sub">Type the passphrase again:</p>
+    <div class="recv-line">
+      <input id="pp-input" class="recv-input" type="text" placeholder="MAPLE RIVER COMET PILOT 42" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="passphrase">
+      <button id="pp-go" class="recv-go" aria-label="look up">↵</button>
+    </div>
+    <div id="pp-err" class="recv-err"></div>
+    <p class="block-sub muted" id="nf-recheck" style="margin-top:22px">Checking again every few seconds, in case the sender starts late.</p>
+  </section>
+
   <section id="error" class="block hidden">
-    <h2 style="color:var(--accent)">Couldn't find that transfer</h2>
-    <div class="filename" id="errmsg">-</div>
-    <p class="block-sub">Stored transfers expire 10 minutes after upload. Direct transfers need both sides online at the same time. Check the passphrase and reload.</p>
+    <h2 style="color:var(--accent)" id="err-title">Something went wrong</h2>
+    <div class="filename message" id="errmsg">-</div>
+    <p class="block-sub" id="err-sub"></p>
   </section>
 
 </main>
@@ -104,27 +121,77 @@
 <script src="/static/airpipe-mailbox.js"></script>
 <script>
 const NEGOTIATE_TIMEOUT_MS = 15000;
+const RECHECK_EVERY_MS = 5000;
+const RECHECK_TIMES = 120;
+
+// live receive state
+let ws = null, pc = null, dc = null;
+let phase = 'lookup';
+let transport = null;
+let metadata = null;
+let bytesReceived = 0;
+let receivedChunks = [];
+let startTime = 0;
+let lastUIUpdate = 0;
+let filesReceived = 0;
+let lastSavedName = '';
+let lastSavedSize = 0;
+let totalSavedBytes = 0;
+let sessionFinalized = false;
+let filesThisBatch = 0;
+let batchBytesSent = 0;
+// Every file saved on this page, kept so "Save files again" can hand them
+// to the browser once more. They are released when the page closes.
+const savedFiles = [];
+// The timer that looks again for a transfer on the "No transfer found" state.
+let recheckTimer = null, rechecks = 0;
+
+function $(id) { return document.getElementById(id) }
+
+function show(id) {
+  ['lookup', 'loading', 'waiting', 'negotiating', 'receiving', 'ready-more', 'complete', 'notfound', 'error'].forEach(x => $(x).classList.add('hidden'));
+  $(id).classList.remove('hidden');
+  transferGuard.set(id === 'loading' || id === 'negotiating' || id === 'receiving');
+}
+
+// How long this relay keeps a stored transfer, for the texts below.
+let expiryText = '10 minutes';
+const healthRead = fetch('/health').then(r => r.json()).then(h => {
+  if (h.expiry_seconds > 0) expiryText = minutesText(h.expiry_seconds);
+}).catch(() => { });
+
+// One heading and one line of advice per kind of failure.
+const ERROR_KINDS = {
+  link: ['This link does not work', () => 'Ask the sender for the link or the passphrase again.'],
+  notfound: ['No transfer found', () => 'Stored transfers expire ' + expiryText + ' after upload. Direct transfers need both sides online at the same time. Check the passphrase and reload.'],
+  busy: ['Already being received', () => 'A transfer goes to one receiver. If that was not you, ask the sender to send again with a new passphrase.'],
+  interrupted: ['Transfer interrupted', () => 'Nothing incomplete was saved. Ask the sender to send again, then reload this page.'],
+  relay: ["Can't reach the relay", () => 'Check your connection, then reload this page.'],
+  decrypt: ['Could not decrypt', () => 'The key in this link does not match the stored data, or the data was changed on the way. Nothing was saved.'],
+  other: ['Something went wrong', () => 'Reload this page to try again.'],
+};
+
+function showError(msg, kind) {
+  const [title, sub] = ERROR_KINDS[kind] || ERROR_KINDS.other;
+  phase = 'error';
+  stopRecheck();
+  show('error');
+  $('err-title').textContent = title;
+  $('errmsg').textContent = msg;
+  $('err-sub').textContent = sub();
+}
 
 const token = location.pathname.split('/').pop();
 const keyStr = location.hash.slice(1);
-if (!token || !keyStr) { showError('Invalid link'); throw '' }
+if (!token || !keyStr) { showError('Invalid link', 'link'); throw '' }
 // 16-hex tokens come from AirPipe before v5, which derives a different key.
-if (/^[0-9a-f]{16}$/.test(token)) { showError('This link was made with an older AirPipe. Ask the sender to update (airpipe update) and send it again.'); throw '' }
+if (/^[0-9a-f]{16}$/.test(token)) { showError('This link was made with an older AirPipe. Ask the sender to update (airpipe update) and send it again.', 'link'); throw '' }
 
 let key;
 try {
   key = b64decode(keyStr);
   if (key.length !== 32) throw '';
-} catch (e) { showError('Invalid encryption key'); throw e }
-
-function $(id) { return document.getElementById(id) }
-
-function show(id) {
-  ['lookup', 'loading', 'waiting', 'negotiating', 'receiving', 'ready-more', 'complete', 'error'].forEach(x => $(x).classList.add('hidden'));
-  $(id).classList.remove('hidden');
-}
-
-function showError(msg) { show('error'); $('errmsg').textContent = msg }
+} catch (e) { showError('Invalid encryption key', 'link'); throw e }
 
 function formatSpeed(bps) {
   if (bps < 1024) return bps.toFixed(0) + ' B/s';
@@ -139,25 +206,106 @@ function b64decode(s) {
   for (let i = 0; i < b.length; i++) r[i] = b.charCodeAt(i);
   return r;
 }
+function b64encode(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// saveFile hands one file to the browser's downloads.
+function saveFile(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function saveAllAgain() {
+  // Browsers drop downloads started in the same instant; space them out.
+  savedFiles.forEach((f, idx) => setTimeout(() => saveFile(f.name, f.blob), idx * 150));
+}
+$('save-again-btn').addEventListener('click', saveAllAgain);
+
+// lookup asks the relay what is behind the token: 'mailbox' (stored files),
+// 'live' (a sender is waiting, or the relay cannot say) or 'none'.
+async function lookup() {
+  const probe = await fetch('/raw/' + token, { method: 'HEAD' });
+  if (probe.status === 200) return 'mailbox';
+  if (probe.status !== 404) throw new Error('The relay answered with HTTP ' + probe.status + '.');
+  try {
+    const room = await fetch('/room/' + token);
+    if (room.ok && (await room.json()).waiting === false) return 'none';
+  } catch (_) { }
+  return 'live';
+}
 
 (async () => {
-  // Probe: is this a mailbox transfer?
-  let probeStatus;
+  let found;
   try {
-    const probe = await fetch('/raw/' + token, { method: 'HEAD' });
-    probeStatus = probe.status;
+    found = await lookup();
   } catch (e) {
-    showError('Relay unreachable: ' + (e.message || e));
+    showError(e.message || String(e), 'relay');
     return;
   }
-  if (probeStatus === 200) {
-    return runMailbox();
-  }
-  if (probeStatus === 404) {
-    return runLive();
-  }
-  showError('Relay error: ' + probeStatus);
+  if (found === 'mailbox') return runMailbox();
+  if (found === 'live') return runLive();
+  showNotFound();
 })();
+
+// "No transfer found": say why, let the passphrase be typed again, and keep
+// checking for a sender that starts late.
+function stopRecheck() {
+  if (recheckTimer) { clearInterval(recheckTimer); recheckTimer = null }
+}
+function showNotFound() {
+  phase = 'notfound';
+  show('notfound');
+  healthRead.then(() => { $('nf-expiry').textContent = 'It expired. Stored files last ' + expiryText + '.' });
+  recheckTimer = setInterval(async () => {
+    if (document.visibilityState === 'hidden') return;
+    if (++rechecks > RECHECK_TIMES) {
+      stopRecheck();
+      $('nf-recheck').textContent = 'Stopped checking. Reload this page to check again.';
+      return;
+    }
+    let found = 'none';
+    try { found = await lookup() } catch (_) { }
+    if (phase !== 'notfound' || found === 'none') return;
+    stopRecheck();
+    if (found === 'mailbox') runMailbox(); else runLive();
+  }, RECHECK_EVERY_MS);
+}
+async function retypePassphrase() {
+  const err = $('pp-err');
+  err.textContent = '';
+  // The form airpipe prints is words and a two-digit number; dashes,
+  // underscores or commas between them are read as spaces when that gives
+  // this form. Anything else is used as typed.
+  const shape = /^([A-Z]+ ){4,}[0-9]{2}$/;
+  let p = $('pp-input').value.toUpperCase().trim().replace(/\s+/g, ' ');
+  const repaired = p.replace(/[\s,_-]+/g, ' ').trim();
+  if (!shape.test(p) && shape.test(repaired)) p = repaired;
+  if (p.length < 5) { err.textContent = 'enter the passphrase'; return }
+  if (!window.crypto || !crypto.subtle) { err.textContent = 'browser missing crypto.subtle (needs HTTPS or localhost)'; return }
+  $('pp-go').disabled = true;
+  try {
+    const s = await deriveSecrets(p);
+    let target = '/d/' + s.token + '#' + b64encode(s.key);
+    try {
+      const room = await fetch('/room/' + s.receiveToken);
+      if (room.ok && (await room.json()).waiting) target = '/u/' + s.receiveToken + '#' + b64encode(s.key);
+    } catch (_) { }
+    // The same page with another key after # does not load again by itself.
+    const samePage = target.split('#')[0] === location.pathname;
+    location.href = target;
+    if (samePage) location.reload();
+  } finally {
+    $('pp-go').disabled = false;
+  }
+}
+$('pp-go').addEventListener('click', retypePassphrase);
+$('pp-input').addEventListener('keydown', e => { if (e.key === 'Enter') retypePassphrase() });
 
 // mailbox flow
 async function runMailbox() {
@@ -166,7 +314,7 @@ async function runMailbox() {
 
   try {
     const resp = await fetch('/raw/' + token);
-    if (!resp.ok) { showError('File not found or expired'); return }
+    if (!resp.ok) { showError('The stored transfer is gone. It may have expired a moment ago.', 'notfound'); return }
 
     const contentLength = resp.headers.get('content-length');
     const totalSize = contentLength ? parseInt(contentLength) : null;
@@ -193,7 +341,7 @@ async function runMailbox() {
       encrypted = new Uint8Array(await resp.arrayBuffer());
     }
 
-    if (encrypted.length < 24) { showError('File too small to contain encrypted data'); return }
+    if (encrypted.length < 24) { showError('The stored data is too short to be a transfer.', 'decrypt'); return }
 
     $('load-status').textContent = 'decrypting';
     $('progress').style.width = '80%';
@@ -206,10 +354,10 @@ async function runMailbox() {
     try {
       decrypted = nacl.secretbox.open(ciphertext, nonce, key);
     } catch (e) {
-      showError('Decryption error: ' + (e.message || 'corrupted data'));
+      showError('Decryption error: ' + (e.message || 'corrupted data'), 'decrypt');
       return;
     }
-    if (!decrypted) { showError('Decryption failed. Wrong key or corrupted file.'); return }
+    if (!decrypted) { showError('Decryption failed. Wrong key or corrupted file.', 'decrypt'); return }
 
     $('progress').style.width = '100%';
 
@@ -217,7 +365,7 @@ async function runMailbox() {
     try {
       entries = decodeMailboxEntries(decrypted);
     } catch (err) {
-      showError(err.message ? ('Invalid mailbox data: ' + err.message) : 'Invalid mailbox data');
+      showError(err.message ? ('Invalid mailbox data: ' + err.message) : 'Invalid mailbox data', 'decrypt');
       return;
     }
 
@@ -232,41 +380,27 @@ async function runMailbox() {
     $('done-transport').textContent = 'mailbox · async';
     show('complete');
 
-    const saveAll = () => entries.forEach((ent, idx) => {
-      setTimeout(() => {
-        const blob = new Blob([ent.content]);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = ent.name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      }, idx * 150);
-    });
+    for (const ent of entries) savedFiles.push({ name: ent.name, blob: new Blob([ent.content]) });
     $('save-again-wrap').classList.remove('hidden');
-    $('save-again-btn').addEventListener('click', saveAll);
-    saveAll();
+    saveAllAgain();
   } catch (e) {
-    showError(e.message || 'Download failed');
+    showError(e.message || 'Download failed', 'interrupted');
   }
 }
 
 // live receive flow
-let ws = null, pc = null, dc = null;
-let phase = 'lookup';
-let transport = null;
-let metadata = null;
-let bytesReceived = 0;
-let receivedChunks = [];
-let startTime = 0;
-let lastUIUpdate = 0;
-let filesReceived = 0;
-let lastSavedName = '';
-let lastSavedSize = 0;
-let totalSavedBytes = 0;
-let sessionFinalized = false;
-let filesThisBatch = 0;
-let batchBytesSent = 0;
+// stopLive ends the session after a failure: nothing more is read or saved.
+function stopLive() {
+  receivedChunks = [];
+  metadata = null;
+  if (dc) { dc.onmessage = null; dc.onclose = null }
+  if (pc) { pc.onconnectionstatechange = null; try { pc.close() } catch (_) { } }
+  if (ws) { ws.onmessage = null; ws.onclose = null; ws.onerror = null; try { ws.close() } catch (_) { } }
+}
+function failLive(msg, kind) {
+  stopLive();
+  showError(msg, kind || 'interrupted');
+}
 
 function runLive() {
   phase = 'waiting';
@@ -281,18 +415,27 @@ function runLive() {
   };
 
   ws.onerror = () => {
-    showError('Connection to relay lost. Reload to retry.');
+    if (phase === 'complete' || phase === 'error' || sessionFinalized) return;
+    showError('The connection to the relay was lost.', 'relay');
   };
 
-  ws.onclose = () => {
+  ws.onclose = (evt) => {
     if (phase === 'complete' || phase === 'error') return;
     if (sessionFinalized) return;
+    if (phase === 'waiting') {
+      if (evt && evt.reason === 'room full') {
+        showError('Someone else is already receiving this transfer.', 'busy');
+      } else {
+        showError('The relay closed the connection before the sender started.', 'notfound');
+      }
+      return;
+    }
     if (phase === 'readyMore') {
       finalizeSessionTotals();
       return;
     }
     if (transport === 'ws' && phase === 'receiving' && metadata !== null) {
-      showError('Relay connection closed during transfer.');
+      failLive('The relay connection closed during the transfer.');
       return;
     }
     if (transport === 'ws' && filesReceived > 0) {
@@ -300,7 +443,7 @@ function runLive() {
       return;
     }
     if (phase === 'negotiating' || phase === 'receiving') {
-      showError('Connection closed during ' + phase + '. Sender may have disconnected.');
+      failLive('The connection closed while ' + (phase === 'negotiating' ? 'connecting' : 'receiving') + '. The sender may have disconnected.');
     }
   };
 
@@ -318,7 +461,7 @@ function runLive() {
         await answerOffer(new TextDecoder().decode(msg.payload));
       } catch (e) {
         console.warn('answer offer failed:', e);
-        showError('Failed to negotiate peer connection: ' + (e.message || e));
+        failLive('Could not set up the connection to the sender: ' + (e.message || e));
       }
       return;
     }
@@ -369,7 +512,7 @@ async function answerOffer(offerSDP) {
   pc.onconnectionstatechange = () => {
     if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) {
       if (phase === 'receiving' && transport === 'p2p') {
-        showError('Peer connection dropped during transfer.');
+        failLive('The direct connection dropped during the transfer.');
       }
     }
   };
@@ -389,7 +532,7 @@ async function answerOffer(offerSDP) {
       return;
     }
     if (phase === 'receiving' && metadata !== null) {
-      showError('Peer connection closed during transfer.');
+      failLive('The direct connection closed during the transfer.');
       return;
     }
     if (filesReceived > 0) {
@@ -397,7 +540,7 @@ async function answerOffer(offerSDP) {
       return;
     }
     if (phase === 'receiving') {
-      showError('Peer connection closed before transfer finished.');
+      failLive('The direct connection closed before the transfer finished.');
     }
   };
 
@@ -418,12 +561,18 @@ async function answerOffer(offerSDP) {
 
 function handleDataMessage(msg) {
   if (msg.type === MSG_METADATA) {
+    let meta;
     try {
-      metadata = JSON.parse(new TextDecoder().decode(msg.payload));
+      meta = JSON.parse(new TextDecoder().decode(msg.payload));
     } catch (e) {
-      showError('Bad metadata from sender');
+      failLive('The sender announced a file in a form this page cannot read.');
       return;
     }
+    if (!meta || typeof meta.filename !== 'string' || !Number.isSafeInteger(meta.size) || meta.size < 0) {
+      failLive('The sender announced a file without a name or a size.');
+      return;
+    }
+    metadata = meta;
     if (phase === 'readyMore') {
       phase = 'receiving';
       show('receiving');
@@ -440,18 +589,26 @@ function handleDataMessage(msg) {
     return;
   }
   if (msg.type === MSG_CHUNK) {
+    if (!metadata) return;
+    // The announced size is the limit: more than that is never kept.
+    if (bytesReceived + msg.payload.length > metadata.size) {
+      const name = metadata.filename;
+      failLive('More data arrived for ' + name + ' than the sender announced (' + formatSize(metadata.size) + '). Nothing was saved.');
+      return;
+    }
     receivedChunks.push(msg.payload);
     bytesReceived += msg.payload.length;
     const now = performance.now();
-    if (now - lastUIUpdate > 50 || (metadata && bytesReceived >= metadata.size)) {
+    if (now - lastUIUpdate > 50 || bytesReceived >= metadata.size) {
       lastUIUpdate = now;
-      const total = metadata ? metadata.size : 0;
-      const pct = total > 0 ? Math.round(bytesReceived / total * 100) : 0;
+      const total = metadata.size;
+      const got = bytesReceived;
+      const pct = total > 0 ? Math.round(got / total * 100) : 100;
       const elapsed = (now - startTime) / 1000;
-      const speed = elapsed > 0 ? bytesReceived / elapsed : 0;
+      const speed = elapsed > 0 ? got / elapsed : 0;
       requestAnimationFrame(() => {
         $('live-progress').style.width = pct + '%';
-        $('live-ptext').textContent = pct + '% · ' + formatSize(bytesReceived) + (total ? ' / ' + formatSize(total) : '');
+        $('live-ptext').textContent = pct + '% · ' + formatSize(got) + ' / ' + formatSize(total);
         $('speed').textContent = formatSpeed(speed);
       });
     }
@@ -466,24 +623,25 @@ function handleDataMessage(msg) {
     return;
   }
   if (msg.type === MSG_ERROR) {
-    showError('Sender reported: ' + new TextDecoder().decode(msg.payload));
+    failLive('The sender reported: ' + new TextDecoder().decode(msg.payload));
     return;
   }
 }
 
 function finishOneFile() {
   if (!metadata) {
-    showError('Transfer ended without metadata');
+    failLive('The sender ended a file without announcing one.');
+    return;
+  }
+  // A file is saved only when every announced byte arrived.
+  if (bytesReceived !== metadata.size) {
+    failLive(metadata.filename + ' arrived incomplete: ' + formatSize(bytesReceived) + ' of ' + formatSize(metadata.size) + '. It was not saved.');
     return;
   }
   const blob = new Blob(receivedChunks);
   receivedChunks = [];
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = metadata.filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  savedFiles.push({ name: metadata.filename, blob });
+  saveFile(metadata.filename, blob);
   lastSavedName = metadata.filename;
   lastSavedSize = metadata.size;
   totalSavedBytes += metadata.size;
@@ -519,6 +677,7 @@ function finalizeSessionTotals() {
   $('fname').textContent = filesReceived <= 1 ? lastSavedName : (String(filesReceived) + ' files');
   $('file-size').textContent = filesReceived <= 1 ? formatSize(lastSavedSize) : (formatSize(totalSavedBytes) + ' total');
   $('done-transport').textContent = transport === 'p2p' ? 'direct · WebRTC' : 'via relay';
+  if (savedFiles.length) $('save-again-wrap').classList.remove('hidden');
   show('complete');
 }
 

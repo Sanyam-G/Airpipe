@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20260829a">
+<link rel="stylesheet" href="/static/style.css?v=20261208b">
 </head>
 <body>
 
@@ -80,7 +80,7 @@
 
   <section id="error" class="block hidden">
     <h2 style="color:var(--accent)">Error</h2>
-    <div class="filename" id="errmsg">-</div>
+    <div class="filename message" id="errmsg">-</div>
   </section>
 
   <section id="receive" class="block">
@@ -114,7 +114,9 @@ if(!window.isSecureContext){
   document.body.prepend(w);
 }
 // Show the relay's real size cap and expiry, not the default copy.
-fetch('/health').then(r=>r.json()).then(h=>{
+let maxUploadBytes=0;
+const healthRead=fetch('/health').then(r=>r.json()).then(h=>{
+  if(h.max_upload_bytes>0)maxUploadBytes=h.max_upload_bytes;
   const mb=h.max_upload_bytes?Math.round(h.max_upload_bytes/1048576):null;
   const mins=h.expiry_seconds?Math.round(h.expiry_seconds/60):null;
   if(mb)document.getElementById('drop-hint').textContent='any type · up to '+mb+' mb · multiple files = one mailbox bundle';
@@ -143,6 +145,7 @@ dropzone.addEventListener('drop',(e)=>{
 function show(id){
   ['select','encrypting','uploading','done','error'].forEach(x=>document.getElementById(x).classList.add('hidden'));
   document.getElementById(id).classList.remove('hidden');
+  transferGuard.set(id==='encrypting'||id==='uploading');
   // Once a send starts, the receive box gets out of the way.
   document.getElementById('receive').classList.toggle('hidden',id!=='select');
 }
@@ -178,10 +181,43 @@ function generatePassphrase(){
   return words.join(' ')+' '+num;
 }
 
+// uploadSize is the size of the upload for these files: the mailbox layout
+// around them, then the nonce and the authentication tag.
+function uploadSize(files){
+  const sized=files.map(f=>({name:f.name||'file',size:f.size}));
+  return mailboxPlainSize(sized,files.length>1)+MAILBOX_SEAL_OVERHEAD;
+}
+
+// tooLarge returns the sentence to show when the files cannot be stored on
+// this relay, or '' when they fit. It reads sizes only, no file contents.
+function tooLarge(files){
+  const total=files.reduce((s,f)=>s+f.size,0);
+  const what=files.length===1?files[0].name+' is ':'These '+files.length+' files are ';
+  const direct=' Send it directly instead, with no size limit: open /live on this relay, or run airpipe send -d.';
+  if(files.length>MAILBOX_MAX_FILES)return 'One upload holds up to '+MAILBOX_MAX_FILES+' files; '+files.length+' were chosen.'+direct;
+  if(maxUploadBytes>0&&uploadSize(files)>maxUploadBytes){
+    return what+formatSize(total)+'. This relay stores up to '+formatSize(maxUploadBytes)+' per transfer.'+direct;
+  }
+  if(total>MAILBOX_MAX_PAYLOAD)return what+formatSize(total)+'. A stored transfer holds up to '+formatSize(MAILBOX_MAX_PAYLOAD)+'.'+direct;
+  return '';
+}
+
+// uploadFailure words a refused upload. xhr.statusText is empty over HTTP/2,
+// so the relay's own text comes first.
+function uploadFailure(xhr){
+  const said=(xhr.responseText||'').trim().replace(/\s+/g,' ').slice(0,200);
+  return 'The relay refused the upload (HTTP '+xhr.status+(said?': '+said:(xhr.statusText?': '+xhr.statusText:''))+').';
+}
+
 async function handleFiles(filesIn){
   const fileListArr=Array.from(filesIn||[]);
   if(!fileListArr.length)return;
   try{
+    // Before anything is read into memory: will the relay take it?
+    await healthRead;
+    const refusal=tooLarge(fileListArr);
+    if(refusal){showError(refusal);return}
+
     currentPhrase=generatePassphrase();
     show('encrypting');
     const {token:derivedToken,key:keyBytes}=await deriveSecrets(currentPhrase);
@@ -241,7 +277,7 @@ async function handleFiles(filesIn){
     });
 
     xhr.onload=()=>{
-      if(xhr.status!==200){showError('Upload failed: '+xhr.statusText);return}
+      if(xhr.status!==200){showError(uploadFailure(xhr));return}
       let resp;
       try{resp=JSON.parse(xhr.responseText)}catch(e){showError('Invalid server response');return}
 
@@ -275,7 +311,7 @@ async function handleFiles(filesIn){
       show('done');
     };
 
-    xhr.onerror=()=>showError('Upload failed. Check connection.');
+    xhr.onerror=()=>showError('The upload did not reach the relay. Check your connection and try again.');
     xhr.send(formData);
 
   }catch(e){

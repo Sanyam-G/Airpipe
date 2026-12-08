@@ -4,6 +4,20 @@ const MAILBOX_MAX_FILES=256;
 const MAILBOX_MAX_NAME=4095;
 const MAILBOX_MAX_PAYLOAD=500<<20;
 
+// mailboxPlainSize is the length of the plaintext for files given as
+// {name,size}: the single-file layout, or an AMB2 bundle when bundle is set.
+// It reads no file contents, so a page can check sizes before reading.
+function mailboxPlainSize(files,bundle){
+  const te=new TextEncoder();
+  if(!bundle)return 4+te.encode(files[0].name).length+files[0].size;
+  let n=8;
+  for(const f of files)n+=4+te.encode(f.name).length+8+f.size;
+  return n;
+}
+
+// What encryption adds to the plaintext: the nonce and the authentication tag.
+const MAILBOX_SEAL_OVERHEAD=24+16;
+
 function encodeMailboxV1(filename,content){
   const nb=new TextEncoder().encode(filename);
   const payload=new Uint8Array(4+nb.length+content.length);

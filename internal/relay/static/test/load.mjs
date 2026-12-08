@@ -56,7 +56,7 @@ export function pageScripts(extra = {}) {
   const scope = newScope(extra);
   run(scope, join(staticDir, 'nacl-fast.min.js'));
   run(scope, join(staticDir, 'words.js'), ['AIRPIPE_WORDS']);
-  run(scope, join(staticDir, 'airpipe-protocol.js'), ['PROTOCOL_VERSION']);
-  run(scope, join(staticDir, 'airpipe-mailbox.js'), ['MAILBOX_MAX_FILES', 'MAILBOX_MAX_NAME', 'MAILBOX_MAX_PAYLOAD']);
+  run(scope, join(staticDir, 'airpipe-protocol.js'), ['PROTOCOL_VERSION', 'transferGuard']);
+  run(scope, join(staticDir, 'airpipe-mailbox.js'), ['MAILBOX_MAX_FILES', 'MAILBOX_MAX_NAME', 'MAILBOX_MAX_PAYLOAD', 'MAILBOX_SEAL_OVERHEAD']);
   return scope;
 }

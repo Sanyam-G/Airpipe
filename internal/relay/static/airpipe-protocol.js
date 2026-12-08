@@ -73,3 +73,54 @@ function formatSize(bytes){
   const i=Math.floor(Math.log(bytes)/Math.log(1024));
   return (bytes/Math.pow(1024,i)).toFixed(i===0?0:1)+' '+units[i];
 }
+
+// transferGuard keeps the screen on and asks before the page is closed while
+// a transfer runs: a phone that locks its screen suspends the page and the
+// transfer with it. The lock is released by the browser whenever the page is
+// hidden, so it is requested again when the page is shown.
+const transferGuard=(function(){
+  let active=false,lock=null,asking=false;
+  const hasDoc=typeof document!=='undefined';
+  async function acquire(){
+    if(!active||lock||asking)return;
+    if(typeof navigator==='undefined'||!navigator.wakeLock)return;
+    if(hasDoc&&document.visibilityState!=='visible')return;
+    asking=true;
+    try{
+      const l=await navigator.wakeLock.request('screen');
+      if(!active){l.release().catch(()=>{});return}
+      lock=l;
+      if(l.addEventListener)l.addEventListener('release',()=>{if(lock===l)lock=null});
+    }catch(_){
+      // Refused (low battery, no permission): the transfer runs without it.
+    }finally{asking=false}
+  }
+  if(hasDoc)document.addEventListener('visibilitychange',acquire);
+  if(typeof window!=='undefined'&&window.addEventListener){
+    window.addEventListener('beforeunload',(e)=>{
+      if(!active)return;
+      e.preventDefault();
+      e.returnValue='';
+    });
+  }
+  return {
+    // set(true) at the start of a transfer, set(false) when it ended.
+    set(on){
+      on=!!on;
+      if(on===active)return;
+      active=on;
+      if(on){acquire();return}
+      if(lock){const l=lock;lock=null;l.release().catch(()=>{})}
+    },
+    isActive(){return active},
+  };
+})();
+
+// minutesText is "10 minutes" for 600 seconds, "30 seconds" below a minute.
+function minutesText(seconds){
+  if(seconds<60)return seconds+(seconds===1?' second':' seconds');
+  const m=Math.round(seconds/60);
+  if(m<120)return m+(m===1?' minute':' minutes');
+  const h=Math.round(m/60);
+  return h+' hours';
+}

@@ -54,3 +54,13 @@ test('the decoder rejects a bundle that is cut short or has bytes left over', ()
   longer.set(whole);
   assert.throws(() => page.decodeMailboxEntries(longer), /invalid/);
 });
+
+test('mailboxPlainSize gives the length the encoders write, from names and sizes alone', () => {
+  for (const v of vectors.mailbox) {
+    const files = v.entries.map((e) => ({ name: e.name, size: e.content.length / 2 }));
+    assert.equal(page.mailboxPlainSize(files, v.layout === 'amb2'), v.plain.length / 2);
+  }
+  // secretbox: a 24-byte nonce in front, a 16-byte tag.
+  const box = vectors.secretbox[0];
+  assert.equal(page.MAILBOX_SEAL_OVERHEAD, (box.sealed.length - box.plain.length) / 2);
+});

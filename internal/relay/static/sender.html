@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20260510b">
+<link rel="stylesheet" href="/static/style.css?v=20261208b">
 </head>
 <body>
 
@@ -87,7 +87,7 @@
 
   <section id="error" class="block hidden">
     <h2 style="color:var(--accent)">Error</h2>
-    <div class="filename" id="errmsg">-</div>
+    <div class="filename message" id="errmsg">-</div>
   </section>
 
 </main>
@@ -356,6 +356,7 @@ function sendWS(plaintext){
 function show(id){
   ['connecting','select','preparing','negotiating','sending','batch-done','complete','error'].forEach(x=>$(x).classList.add('hidden'));
   $(id).classList.remove('hidden');
+  transferGuard.set(id==='preparing'||id==='negotiating'||id==='sending');
 }
 
 function showError(msg){
