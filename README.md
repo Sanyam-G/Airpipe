@@ -33,6 +33,7 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 | Var | Default | Notes |
 |---|---|---|
 | `PORT` | `8080` | |
+| `AIRPIPE_LISTEN` | every interface on `PORT` | Full listen address, e.g. `127.0.0.1:8080` behind a reverse proxy on the same host. |
 | `AIRPIPE_ALLOWED_ORIGINS` | same-origin | Extra origins if pages serve from another domain. `*` = any. |
 | `AIRPIPE_RATE_LIMIT_PER_MIN` | `60` | |
 | `AIRPIPE_MAX_UPLOAD_MB` | `500` | Mailbox size cap. |
@@ -62,6 +63,8 @@ airpipe send file1.txt photos/       # multiple files / folders auto-zip
 airpipe download DUSK PINE ECHO GUST 42
 airpipe receive ./downloads          # wait for someone to send to you; prints a QR
 ```
+
+`--no-p2p` on `send`, `download` or `receive` (or `AIRPIPE_NO_P2P=1`) skips the direct connection and sends through the relay, still end-to-end encrypted; use it on networks where the direct attempt only costs time. `AIRPIPE_STUN` replaces the built-in STUN servers with a comma-separated `host:port` list, or `none` for local network addresses only.
 
 ## Browser to browser
 
