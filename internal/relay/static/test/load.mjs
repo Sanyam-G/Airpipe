@@ -22,7 +22,7 @@ export function hex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// newScope returns a global scope with what the scripts expect from a page.
+// newScope returns a global scope with what the scripts use from a page.
 export function newScope(extra = {}) {
   const scope = {
     crypto: globalThis.crypto,

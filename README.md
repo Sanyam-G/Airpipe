@@ -84,7 +84,7 @@ When output is not a terminal (a pipe, a file), airpipe prints plain lines: stat
 | 6 | The other side disconnected before the transfer finished. |
 | 130 | Interrupted with Ctrl+C. |
 
-**What the direct path shows.** To find a route, each side asks the STUN servers (`stun.l.google.com`, `stun1.l.google.com`, `stun.cloudflare.com`, or the ones in `AIRPIPE_STUN`) for its public address, and the two sides exchange their public and local network addresses, encrypted with the transfer key, through the relay. The other side of a direct transfer therefore learns your addresses, and the STUN hosts see a request from you. `--no-p2p` avoids both: the encrypted data then goes through the relay, which sees your address as any server does.
+**What the direct path shows.** To find a route, each side asks the STUN servers (`stun.l.google.com`, `stun1.l.google.com`, `stun.cloudflare.com`, or the ones in `AIRPIPE_STUN`) for its public address, and the two sides exchange their public and local network addresses, encrypted with the transfer key, through the relay. The other side of a direct transfer therefore learns your addresses, and the STUN hosts receive a request from you. `--no-p2p` avoids both: the encrypted data then goes through the relay, which receives your address as any server does.
 
 ## How it works
 
@@ -138,7 +138,7 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 
 ### Behind a reverse proxy
 
-The relay speaks plain HTTP and expects a proxy or tunnel in front for TLS. Three things have to pass through: websocket upgrades on `/ws/`, upload bodies up to `AIRPIPE_MAX_UPLOAD_MB` on `/upload`, and connections that stay open for as long as a transfer runs.
+The relay serves plain HTTP and needs a proxy or tunnel in front for TLS. Three things have to pass through: websocket upgrades on `/ws/`, upload bodies up to `AIRPIPE_MAX_UPLOAD_MB` on `/upload`, and connections that stay open for as long as a transfer runs.
 
 ```nginx
 server {
@@ -175,7 +175,7 @@ Then tell the relay about the proxy:
 - `AIRPIPE_LISTEN=127.0.0.1:8080` so only the proxy reaches it.
 - `AIRPIPE_CLIENT_IP_HEADER=X-Real-IP` (the header your proxy sets, `Cf-Connecting-Ip` behind Cloudflare). Without it every visitor shares one rate limit, because every request comes from the proxy's address.
 - `AIRPIPE_PUBLIC_URL=https://relay.example.com` so the install script and the sitemap carry the public address.
-- `AIRPIPE_ALLOWED_ORIGINS` only when the pages are served from a different origin than the relay. A websocket that fails with 403 means the `Host` header the relay sees differs from the page's origin: pass `Host` through, or list the origin here.
+- `AIRPIPE_ALLOWED_ORIGINS` only when the pages are served from a different origin than the relay. A websocket that fails with 403 means the `Host` header that reaches the relay differs from the page's origin: pass `Host` through, or list the origin here.
 
 ## Encryption
 

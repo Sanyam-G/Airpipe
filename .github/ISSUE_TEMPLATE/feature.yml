@@ -13,7 +13,7 @@ body:
     id: idea
     attributes:
       label: What would help
-      description: The command, flag, page or behaviour you have in mind. A change to the encryption, the passphrase or what the relay can see is a protocol change and breaks older clients; say so if yours is one.
+      description: The command, flag, page or behaviour you have in mind. A change to the encryption, the passphrase or what reaches the relay is a protocol change and breaks older clients; say so if yours is one.
   - type: input
     id: version
     attributes:

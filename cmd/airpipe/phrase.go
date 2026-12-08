@@ -11,7 +11,7 @@ import (
 )
 
 // A passphrase is used for key derivation exactly as passphrase.Normalize
-// leaves it. The helpers here only decide which of the typed arguments are
+// leaves it. The helpers here only select which of the typed arguments are
 // the passphrase, and offer the generated form when the typed one differs
 // from it in separators alone.
 

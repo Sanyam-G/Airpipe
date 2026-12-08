@@ -537,7 +537,7 @@ func (s *Server) handleRoomStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	waiting, full := s.roomManager.Status(token)
 	w.Header().Set("Content-Type", "application/json")
-	// "full" was added after v5.1.0; clients that do not read it see the
+	// "full" was added after v5.1.0; clients that do not read it get the
 	// same "waiting" as before.
 	json.NewEncoder(w).Encode(map[string]any{
 		"waiting": waiting,

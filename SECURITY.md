@@ -20,7 +20,7 @@ key comes from the passphrase (PBKDF2-HMAC-SHA256 with 600,000 iterations,
 then HKDF) and never leaves the two devices. Links and QR codes carry the key
 after the `#`, which browsers do not send to a server.
 
-The relay sees:
+What reaches the relay:
 
 - a room token derived from the passphrase,
 - the IP addresses of both sides,
@@ -28,7 +28,7 @@ The relay sees:
 - the ciphertext of mailbox transfers and of transfers that fall back to the
   relay.
 
-It does not see file names, file contents or the key.
+File names, file contents and the key never reach it.
 
 Limits to know about:
 
