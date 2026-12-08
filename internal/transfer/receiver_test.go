@@ -7,50 +7,55 @@ import (
 	"testing"
 )
 
-func TestUniquePathNoConflict(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "report.pdf")
-	result := uniquePath(path)
-	if result != path {
-		t.Fatalf("expected %s, got %s", path, result)
+// movedName moves a fresh part file onto want and returns the name it got.
+func movedName(t *testing.T, dir, want string) string {
+	t.Helper()
+	from := filepath.Join(dir, "incoming.part")
+	if err := os.WriteFile(from, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := moveNoReplace(from, filepath.Join(dir, want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(from); !os.IsNotExist(err) {
+		t.Fatalf("part file still there after the move: %v", err)
+	}
+	return filepath.Base(got)
+}
+
+func TestMoveNoReplaceNoConflict(t *testing.T) {
+	if got := movedName(t, t.TempDir(), "report.pdf"); got != "report.pdf" {
+		t.Fatalf("got %s", got)
 	}
 }
 
-func TestUniquePathSingleConflict(t *testing.T) {
+func TestMoveNoReplaceSingleConflict(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "report.pdf")
-	os.WriteFile(path, []byte("existing"), 0644)
-
-	result := uniquePath(path)
-	expected := filepath.Join(dir, "report(1).pdf")
-	if result != expected {
-		t.Fatalf("expected %s, got %s", expected, result)
+	os.WriteFile(filepath.Join(dir, "report.pdf"), []byte("existing"), 0644)
+	if got := movedName(t, dir, "report.pdf"); got != "report(1).pdf" {
+		t.Fatalf("got %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "report.pdf")); string(b) != "existing" {
+		t.Fatalf("existing file was replaced: %q", b)
 	}
 }
 
-func TestUniquePathMultipleConflicts(t *testing.T) {
+func TestMoveNoReplaceMultipleConflicts(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "data.csv")
-	os.WriteFile(path, []byte("v1"), 0644)
+	os.WriteFile(filepath.Join(dir, "data.csv"), []byte("v1"), 0644)
 	os.WriteFile(filepath.Join(dir, "data(1).csv"), []byte("v2"), 0644)
 	os.WriteFile(filepath.Join(dir, "data(2).csv"), []byte("v3"), 0644)
-
-	result := uniquePath(path)
-	expected := filepath.Join(dir, "data(3).csv")
-	if result != expected {
-		t.Fatalf("expected %s, got %s", expected, result)
+	if got := movedName(t, dir, "data.csv"); got != "data(3).csv" {
+		t.Fatalf("got %s", got)
 	}
 }
 
-func TestUniquePathNoExtension(t *testing.T) {
+func TestMoveNoReplaceNoExtension(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "Makefile")
-	os.WriteFile(path, []byte("existing"), 0644)
-
-	result := uniquePath(path)
-	expected := filepath.Join(dir, "Makefile(1)")
-	if result != expected {
-		t.Fatalf("expected %s, got %s", expected, result)
+	os.WriteFile(filepath.Join(dir, "Makefile"), []byte("existing"), 0644)
+	if got := movedName(t, dir, "Makefile"); got != "Makefile(1)" {
+		t.Fatalf("got %s", got)
 	}
 }
 

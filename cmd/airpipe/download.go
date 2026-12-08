@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
@@ -135,27 +134,12 @@ func cmdDownload(relay string, args []string) error {
 		if err != nil {
 			return fmt.Errorf("unsafe filename %q: %w", ent.Name, err)
 		}
-		savePath := mailboxUniqueSavePath(destDir, safe)
-		if err := os.WriteFile(savePath, ent.Content, 0644); err != nil {
+		savePath, err := transfer.SaveFile(destDir, safe, ent.Content)
+		if err != nil {
 			return fmt.Errorf("save failed: %w", err)
 		}
 		fmt.Printf("\n  %s✓ Saved: %s%s\n", colorGreen, savePath, colorReset)
 	}
 	fmt.Println()
 	return nil
-}
-
-func mailboxUniqueSavePath(destDir, safeFilename string) string {
-	p := filepath.Join(destDir, safeFilename)
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		return p
-	}
-	ext := filepath.Ext(safeFilename)
-	base := strings.TrimSuffix(safeFilename, ext)
-	for i := 1; ; i++ {
-		p = filepath.Join(destDir, fmt.Sprintf("%s(%d)%s", base, i, ext))
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			return p
-		}
-	}
 }

@@ -109,20 +109,6 @@ func (r *Receiver) Connect() error {
 	return nil
 }
 
-func uniquePath(path string) string {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return path
-	}
-	ext := filepath.Ext(path)
-	base := path[:len(path)-len(ext)]
-	for i := 1; ; i++ {
-		candidate := fmt.Sprintf("%s(%d)%s", base, i, ext)
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate
-		}
-	}
-}
-
 func (r *Receiver) ReceiveFile(destDir string, progressFn func(received, total int64)) (string, error) {
 	paths, err := r.ReceiveFiles(destDir, func(_ int, received, total int64) {
 		if progressFn != nil {
@@ -433,46 +419,53 @@ func (r *Receiver) peerReader(peer *p2p.Peer) msgReader {
 	}
 }
 
+// recvFile reads one file: Metadata, chunks that add up to exactly the
+// declared size, then Complete. Anything else is an error and leaves nothing
+// in destDir. The relay forwards frames it cannot read, so a frame that was
+// dropped, repeated or cut off in transit shows up here as a size mismatch.
 func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(received, total int64), primed *Message) (string, error) {
 	var metadata Metadata
-	var file *os.File
+	var part *partFile
 	var bytesReceived int64
-	var destPath string
-	complete := false
 
 	// A transfer that stops part way must not leave a file that looks whole.
 	defer func() {
-		if file != nil {
-			file.Close()
-			if !complete {
-				os.Remove(destPath)
-			}
+		if part != nil {
+			part.Abort()
 		}
 	}()
 
 	handle := func(msg Message) (string, bool, error) {
 		switch msg.Type {
 		case MsgTypeMetadata:
+			if part != nil {
+				return "", false, fmt.Errorf("sender started a second file before %q finished", metadata.Filename)
+			}
 			meta, err := ParseMetadata(msg.Payload)
 			if err != nil {
 				return "", false, fmt.Errorf("parse metadata: %w", err)
+			}
+			if meta.Size < 0 {
+				return "", false, fmt.Errorf("sender declared a negative size (%d)", meta.Size)
 			}
 			safeName, err := SafeFilename(meta.Filename)
 			if err != nil {
 				return "", false, fmt.Errorf("unsafe filename from sender: %w", err)
 			}
-			metadata = meta
-			destPath = uniquePath(filepath.Join(destDir, safeName))
-			f, err := os.Create(destPath)
+			p, err := newPartFile(destDir, safeName)
 			if err != nil {
 				return "", false, fmt.Errorf("create file: %w", err)
 			}
-			file = f
+			metadata = meta
+			part = p
 		case MsgTypeChunk:
-			if file == nil {
+			if part == nil {
 				return "", false, fmt.Errorf("received chunk before metadata")
 			}
-			n, err := file.Write(msg.Payload)
+			if bytesReceived+int64(len(msg.Payload)) > metadata.Size {
+				return "", false, fmt.Errorf("sender sent more than the %d bytes it declared", metadata.Size)
+			}
+			n, err := part.Write(msg.Payload)
 			if err != nil {
 				return "", false, fmt.Errorf("write chunk: %w", err)
 			}
@@ -481,18 +474,27 @@ func (r *Receiver) recvFile(read msgReader, destDir string, progressFn func(rece
 				progressFn(bytesReceived, metadata.Size)
 			}
 		case MsgTypeComplete:
-			complete = true
+			if part == nil {
+				return "", false, fmt.Errorf("received complete before metadata")
+			}
+			if bytesReceived != metadata.Size {
+				return "", false, fmt.Errorf("transfer incomplete: received %d of %d bytes", bytesReceived, metadata.Size)
+			}
+			destPath, err := part.Commit()
+			part = nil
+			if err != nil {
+				return "", false, fmt.Errorf("save file: %w", err)
+			}
 			return destPath, true, nil
 		case MsgTypeError:
 			return "", false, fmt.Errorf("sender error: %s", string(msg.Payload))
 		case MsgTypeSessionEnd:
 			return "", false, fmt.Errorf("session end before file finished")
 		case MsgTypeVersion:
-			if file != nil {
-				file.Close()
-				file = nil
-				os.Remove(destPath)
-				fmt.Fprintf(os.Stderr, "sender restarted mid-transfer, partial file discarded: %s\n", destPath)
+			if part != nil {
+				part.Abort()
+				part = nil
+				fmt.Fprintf(os.Stderr, "sender restarted mid-transfer, partial file discarded: %s\n", metadata.Filename)
 			}
 			if err := r.reHandshake(msg); err != nil {
 				return "", false, err
