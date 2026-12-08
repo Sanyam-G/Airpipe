@@ -33,7 +33,8 @@ func TestUpdateInstallsANewerRelease(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	sameFile(t, installed, []byte("new binary"))
-	if info, _ := os.Stat(installed); info.Mode().Perm()&0o111 == 0 {
+	// Windows has no executable bit.
+	if info, _ := os.Stat(installed); runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Errorf("the new binary is not executable: %v", info.Mode())
 	}
 	resolved, _ := filepath.EvalSymlinks(installed)

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -264,12 +265,17 @@ func TestUsageStayOpenPaths(t *testing.T) {
 	for _, p := range []string{spaced, plain} {
 		os.WriteFile(p, []byte("x"), 0o600)
 	}
-	for line, want := range map[string][]string{
+	cases := map[string][]string{
 		spaced:                      {spaced},
 		`"` + spaced + `" ` + plain: {spaced, plain},
 		`'` + spaced + `'`:          {spaced},
-		strings.ReplaceAll(spaced, " ", `\ `) + "  " + plain: {spaced, plain},
-	} {
+	}
+	// A backslash before a space escapes it, which a Windows path, made of
+	// backslashes, cannot be typed with.
+	if runtime.GOOS != "windows" {
+		cases[strings.ReplaceAll(spaced, " ", `\ `)+"  "+plain] = []string{spaced, plain}
+	}
+	for line, want := range cases {
 		got, problem := nextSendPaths(line)
 		if problem != "" || strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("%q: %q, %q", line, got, problem)
