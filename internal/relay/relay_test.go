@@ -693,10 +693,9 @@ func TestRobotsPointsAtSitemapAndPagesHaveShareImage(t *testing.T) {
 }
 
 func TestWebSocketKeepalivePings(t *testing.T) {
-	old := wsPingInterval
-	wsPingInterval = 20 * time.Millisecond
-	defer func() { wsPingInterval = old }()
-	srv := httptest.NewServer(newTestServer(t).Routes())
+	s := newTestServer(t)
+	s.pingInterval = 20 * time.Millisecond
+	srv := httptest.NewServer(s.Routes())
 	defer srv.Close()
 
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/"+strings.Repeat("c", 32), nil)

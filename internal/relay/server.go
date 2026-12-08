@@ -35,7 +35,7 @@ const maxWSMessageBytes = 1 << 20
 // Proxies such as Cloudflare drop a websocket after ~100 s without traffic,
 // which cut off senders still waiting for their receiver. Clients answer
 // pings on their own, so a ping now and then keeps the socket open.
-var wsPingInterval = 30 * time.Second
+const defaultWSPingInterval = 30 * time.Second
 
 type Server struct {
 	cfg         Config
@@ -46,6 +46,8 @@ type Server struct {
 	roomManager *RoomManager
 	upgrader    websocket.Upgrader
 	rl          *ipLimiter
+	// pingInterval is fixed after New; tests shorten it before serving.
+	pingInterval time.Duration
 
 	uploadsTotal       atomic.Int64
 	uploadBytesTotal   atomic.Int64
@@ -61,13 +63,14 @@ func New(parent context.Context, cfg Config, log *slog.Logger, version string) (
 		return nil, err
 	}
 	s := &Server{
-		cfg:         cfg,
-		log:         log,
-		version:     version,
-		startedAt:   time.Now(),
-		fileStore:   store,
-		roomManager: NewRoomManager(parent, log),
-		rl:          newIPLimiter(cfg.RateLimitPerMin),
+		cfg:          cfg,
+		log:          log,
+		version:      version,
+		startedAt:    time.Now(),
+		fileStore:    store,
+		roomManager:  NewRoomManager(parent, log),
+		rl:           newIPLimiter(cfg.RateLimitPerMin),
+		pingInterval: defaultWSPingInterval,
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: originChecker(cfg, log)}
 	return s, nil
@@ -145,7 +148,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	stopPing := make(chan struct{})
 	defer close(stopPing)
 	go func() {
-		t := time.NewTicker(wsPingInterval)
+		t := time.NewTicker(s.pingInterval)
 		defer t.Stop()
 		for {
 			select {
