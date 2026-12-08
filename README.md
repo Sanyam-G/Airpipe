@@ -39,6 +39,7 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 | `AIRPIPE_MAX_UPLOAD_MB` | `500` | Mailbox size cap. |
 | `AIRPIPE_MAX_STORE_MB` | `2048` | Total disk the relay uses for mailboxes. Uploads past it get a 507 until files expire. |
 | `AIRPIPE_FILE_EXPIRY` | `10m` | Mailbox expiry (Go duration). |
+| `AIRPIPE_MAX_WAIT` | `30m` | How long one client may wait in a room for the other side. Reported on `/health` as `max_wait_seconds`. |
 | `AIRPIPE_UPLOAD_WINDOW` | `30s` | An upload that delivers under 240 KiB in one window is ended (408). |
 | `AIRPIPE_UPLOAD_MAX_DURATION` | `2h` | Longest a single upload may run. |
 | `AIRPIPE_MINIMAL_UI` | off | Serve just the send/receive page at `/` instead of the full site. |

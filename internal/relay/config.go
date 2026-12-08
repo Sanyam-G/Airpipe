@@ -20,8 +20,10 @@ type Config struct {
 	MaxUploadBytes  int64
 	MaxStoreBytes   int64
 	FileExpiry      time.Duration
-	MinimalUI       bool
-	PublicStats     bool
+	// MaxWait is how long a room may hold one client that nobody joined.
+	MaxWait     time.Duration
+	MinimalUI   bool
+	PublicStats bool
 	// TrustProxyHeaders enables Cf-Connecting-Ip / X-Forwarded-For for rate
 	// limiting. Only set it when a proxy in front strips client-sent copies.
 	TrustProxyHeaders bool
@@ -36,6 +38,9 @@ type Config struct {
 }
 
 const (
+	// defaultMaxWait matches how long the CLI sender waits for its receiver.
+	defaultMaxWait = 30 * time.Minute
+
 	defaultUploadMinBytes    = 240 << 10
 	defaultUploadWindow      = 30 * time.Second
 	defaultUploadIdleTimeout = time.Minute
@@ -69,6 +74,7 @@ func LoadConfig() Config {
 		MaxUploadBytes:    int64(getenvInt("AIRPIPE_MAX_UPLOAD_MB", 500)) << 20,
 		MaxStoreBytes:     int64(getenvInt("AIRPIPE_MAX_STORE_MB", 2048)) << 20,
 		FileExpiry:        getenvDuration("AIRPIPE_FILE_EXPIRY", 10*time.Minute),
+		MaxWait:           getenvDuration("AIRPIPE_MAX_WAIT", defaultMaxWait),
 		MinimalUI:         getenvBool("AIRPIPE_MINIMAL_UI"),
 		PublicStats:       getenvBool("AIRPIPE_PUBLIC_STATS"),
 		TrustProxyHeaders: getenvBool("AIRPIPE_TRUST_PROXY_HEADERS"),

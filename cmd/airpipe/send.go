@@ -143,9 +143,9 @@ func cmdSend(relay string, args []string) error {
 	switch resolvedMode {
 	case "p2p":
 		if p2pNative != nil {
-			return sendP2P(wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts)
+			return sendP2P(wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 		}
-		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts)
+		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts, info.maxWait())
 	case "mailbox":
 		paths := files
 		if !mailboxMultiNative {
@@ -247,12 +247,12 @@ func readExactly(path string, dst []byte) error {
 	return nil
 }
 
-func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions) error {
+func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions, wait time.Duration) error {
 	if len(paths) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
 	displayPassphrase(phrase, httpRelay, derivedToken, derivedKey)
-	fmt.Printf("  %sWaiting for receiver to join...%s\n\n", colorDim, colorReset)
+	fmt.Printf("  %sWaiting for receiver to join (up to %s)...%s\n\n", colorDim, durationText(wait), colorReset)
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)
 	sender.P2POptions = p2pOpts
@@ -261,7 +261,10 @@ func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken str
 	}
 	defer sender.Close()
 
-	if err := sender.WaitForPeer(30 * time.Minute); err != nil {
+	if err := sender.WaitForPeer(wait); err != nil {
+		if errors.Is(err, transfer.ErrNobodyJoined) {
+			return nobodyJoined(wait)
+		}
 		return fmt.Errorf("waiting for receiver: %w", err)
 	}
 	fmt.Printf("  %s✓ Receiver joined%s\n", colorGreen, colorReset)

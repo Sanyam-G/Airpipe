@@ -30,10 +30,7 @@ func main() {
 	}
 	defer s.Shutdown()
 
-	srv := &http.Server{
-		Handler:           s.Routes(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := relay.NewHTTPServer(s.Routes())
 
 	// Listen first so the log line carries the bound address, which matters
 	// when the port is 0.
@@ -54,6 +51,7 @@ func main() {
 			"rate_limit_per_min", cfg.RateLimitPerMin,
 			"max_upload_bytes", cfg.MaxUploadBytes,
 			"file_expiry", cfg.FileExpiry.String(),
+			"max_wait", cfg.MaxWait.String(),
 		)
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("serve failed", "err", err)

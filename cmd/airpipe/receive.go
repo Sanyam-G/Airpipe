@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
@@ -14,9 +15,11 @@ func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := checkRelay(relay); err != nil {
+	info, err := checkRelay(relay)
+	if err != nil {
 		return err
 	}
+	wait := info.maxWait()
 	phrase := passphrase.Generate()
 	secrets := passphrase.Derive(phrase)
 	token := secrets.ReceiveToken
@@ -36,11 +39,15 @@ func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
 	fmt.Printf("  %s%s╚══════════════════════════════════════════╝%s\n\n", colorBold, colorBrand, colorReset)
 	fmt.Printf("  Tell the sender: type this at %s%s%s\n\n", colorBold, httpRelay, colorReset)
 	qr.GenerateTerminal(url)
-	fmt.Printf("\n  %s%s%s\n\n  %sWaiting for sender...%s\n\n", colorBrand, url, colorReset, colorDim, colorReset)
+	fmt.Printf("\n  %s%s%s\n\n  %sWaiting for sender (up to %s)...%s\n\n", colorBrand, url, colorReset, colorDim, durationText(wait), colorReset)
 
 	receiver := transfer.NewReceiver(wsRelay, token, key)
 	receiver.P2POptions = p2pOpts
+	receiver.WaitTimeout = wait
 	if err := receiver.Connect(); err != nil {
+		if errors.Is(err, transfer.ErrNobodyJoined) {
+			return nobodyJoined(wait)
+		}
 		return err
 	}
 	defer receiver.Close()

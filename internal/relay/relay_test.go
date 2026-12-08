@@ -56,7 +56,7 @@ func newTestFileStore(t *testing.T) *FileStore {
 }
 
 func TestRoomManagerCreateAndGet(t *testing.T) {
-	rm := NewRoomManager(context.Background(), newTestLogger())
+	rm := NewRoomManager(context.Background(), newTestLogger(), 0)
 	defer rm.Shutdown()
 	room := rm.GetOrCreateRoom("abc123")
 	if room == nil {
@@ -73,7 +73,7 @@ func TestRoomManagerCreateAndGet(t *testing.T) {
 }
 
 func TestRoomManagerDifferentTokens(t *testing.T) {
-	rm := NewRoomManager(context.Background(), newTestLogger())
+	rm := NewRoomManager(context.Background(), newTestLogger(), 0)
 	defer rm.Shutdown()
 	room1 := rm.GetOrCreateRoom("token1")
 	room2 := rm.GetOrCreateRoom("token2")
@@ -83,7 +83,7 @@ func TestRoomManagerDifferentTokens(t *testing.T) {
 }
 
 func TestRoomManagerDelete(t *testing.T) {
-	rm := NewRoomManager(context.Background(), newTestLogger())
+	rm := NewRoomManager(context.Background(), newTestLogger(), 0)
 	defer rm.Shutdown()
 	rm.GetOrCreateRoom("delete-me")
 	rm.DeleteRoom("delete-me")

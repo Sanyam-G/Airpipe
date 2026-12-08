@@ -57,6 +57,9 @@ type Server struct {
 	downloadBytesTotal atomic.Int64
 	wsConnectionsTotal atomic.Int64
 	rateLimitedTotal   atomic.Int64
+	// Ciphertext frames passed from one room client to the other.
+	relayedMessagesTotal atomic.Int64
+	relayedBytesTotal    atomic.Int64
 
 	uploadsRefusedTotal atomic.Int64
 	refusedMu           sync.Mutex
@@ -74,7 +77,7 @@ func New(parent context.Context, cfg Config, log *slog.Logger, version string) (
 		version:      version,
 		startedAt:    time.Now(),
 		fileStore:    store,
-		roomManager:  NewRoomManager(parent, log),
+		roomManager:  NewRoomManager(parent, log, cfg.MaxWait),
 		rl:           newIPLimiter(cfg.RateLimitPerMin),
 		pingInterval: defaultWSPingInterval,
 
@@ -82,6 +85,20 @@ func New(parent context.Context, cfg Config, log *slog.Logger, version string) (
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: originChecker(cfg, log)}
 	return s, nil
+}
+
+// NewHTTPServer returns the http.Server the relay runs with. Idle keep-alive
+// connections are closed after two minutes and request headers are capped,
+// so a client cannot hold a connection or memory without sending requests.
+// There is no read or write timeout: uploads, downloads and websockets set
+// their own limits.
+func NewHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
 }
 
 func (s *Server) Shutdown() {
@@ -138,20 +155,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	room := s.roomManager.GetOrCreateRoom(token)
-	if !room.AddClient(conn) {
+	room, joined := s.roomManager.Join(token, conn)
+	if !joined {
 		conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "room full"))
 		return
 	}
-	defer func() {
-		room.RemoveClient(conn)
-		room.mu.Lock()
-		isEmpty := len(room.clients) == 0
-		room.mu.Unlock()
-		if isEmpty {
-			s.roomManager.DeleteRoom(token)
-		}
-	}()
+	defer s.roomManager.Leave(room, conn)
+
+	// A client that answers pings is alive, so its room is not idle. There is
+	// no read deadline on purpose: a v5.1.0 sender does not read (and so does
+	// not answer pings) while it sends over the relay.
+	conn.SetPongHandler(func(string) error {
+		room.touch()
+		return nil
+	})
 
 	stopPing := make(chan struct{})
 	defer close(stopPing)
@@ -179,6 +196,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if messageType == websocket.BinaryMessage {
+			s.relayedMessagesTotal.Add(1)
+			s.relayedBytesTotal.Add(int64(len(message)))
 			room.Broadcast(conn, message)
 		}
 	}
@@ -482,6 +501,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"protocol_version": int(transfer.ProtocolVersion),
 		"max_upload_bytes": s.cfg.MaxUploadBytes,
 		"expiry_seconds":   int(s.cfg.FileExpiry.Seconds()),
+		"max_wait_seconds": int(s.roomManager.maxWait.Seconds()),
 	}
 	// Live stats are operator data; hidden unless AIRPIPE_PUBLIC_STATS is set.
 	if s.cfg.PublicStats {

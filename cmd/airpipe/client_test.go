@@ -336,3 +336,23 @@ func TestSendMailboxUploadsWhatDownloadReads(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitLimitText(t *testing.T) {
+	if got := (relayInfo{MaxWaitSeconds: 1800}).maxWait(); got != 30*time.Minute {
+		t.Fatalf("maxWait = %s", got)
+	}
+	// A relay that reports no limit closes a quiet room after ten minutes.
+	if got := (relayInfo{}).maxWait(); got != 10*time.Minute {
+		t.Fatalf("default maxWait = %s", got)
+	}
+	for d, want := range map[time.Duration]string{
+		30 * time.Minute: "30 minutes", time.Hour: "1 hour", 90 * time.Second: "90 seconds", time.Minute: "1 minute",
+	} {
+		if got := durationText(d); got != want {
+			t.Errorf("durationText(%s) = %q, want %q", d, got, want)
+		}
+	}
+	if got := nobodyJoined(30 * time.Minute).Error(); got != "Nobody joined within 30 minutes." {
+		t.Fatalf("message = %q", got)
+	}
+}

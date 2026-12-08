@@ -86,6 +86,9 @@ func (s *Sender) WaitForPeer(timeout time.Duration) error {
 	for {
 		msg, err := readSignalMsg(s.conn, s.key)
 		if err != nil {
+			if waitEnded(err) {
+				return ErrNobodyJoined
+			}
 			return fmt.Errorf("waiting for peer: %w", err)
 		}
 		if msg.Type == MsgTypePeerJoin {

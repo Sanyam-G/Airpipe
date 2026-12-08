@@ -26,6 +26,33 @@ type relayInfo struct {
 	ProtocolVersion int    `json:"protocol_version"`
 	MaxUploadBytes  int64  `json:"max_upload_bytes"`
 	ExpirySeconds   int    `json:"expiry_seconds"`
+	MaxWaitSeconds  int    `json:"max_wait_seconds"`
+}
+
+// maxWait is how long a client may wait in a room for the other side.
+// Relays that do not report a limit close a quiet room after ten minutes.
+func (r relayInfo) maxWait() time.Duration {
+	if r.MaxWaitSeconds > 0 {
+		return time.Duration(r.MaxWaitSeconds) * time.Second
+	}
+	return 10 * time.Minute
+}
+
+// durationText prints a wait limit in the largest unit that divides it.
+func durationText(d time.Duration) string {
+	secs := int(d / time.Second)
+	switch {
+	case secs >= 3600 && secs%3600 == 0:
+		return plural(secs/3600, "hour")
+	case secs >= 60 && secs%60 == 0:
+		return plural(secs/60, "minute")
+	}
+	return plural(secs, "second")
+}
+
+// nobodyJoined is the error shown when the wait limit passes.
+func nobodyJoined(wait time.Duration) error {
+	return fmt.Errorf("Nobody joined within %s.", durationText(wait))
 }
 
 // uploadLimit is the largest request body the relay stores. Relays that do
@@ -43,13 +70,7 @@ func (r relayInfo) expiryText() string {
 	if secs <= 0 {
 		secs = 600
 	}
-	switch {
-	case secs%3600 == 0:
-		return plural(secs/3600, "hour")
-	case secs >= 60 && secs%60 == 0:
-		return plural(secs/60, "minute")
-	}
-	return plural(secs, "second")
+	return durationText(time.Duration(secs) * time.Second)
 }
 
 func plural(n int, unit string) string {

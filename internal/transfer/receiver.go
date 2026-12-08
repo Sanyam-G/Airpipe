@@ -19,8 +19,35 @@ type msgReader func() (Message, error)
 // A reloaded sender re-announces its version mid-session; the receive session must re-open from negotiation.
 var errSenderRestarted = errors.New("sender restarted")
 
+// ErrNobodyJoined is returned when the wait for the other side ran out: the
+// caller's own limit passed, or the relay closed the room at its limit.
+var ErrNobodyJoined = errors.New("nobody joined in time")
+
+// DefaultReceiveWait is how long Connect waits for a sender when
+// Receiver.WaitTimeout is not set.
+const DefaultReceiveWait = 5 * time.Minute
+
+// relayWaitLimitReason is the close reason a relay sends with a room it ends
+// because nobody joined.
+const relayWaitLimitReason = "wait limit reached"
+
+// waitEnded reports whether err from a read on the relay socket means the
+// wait for the other side is over without anyone joining.
+func waitEnded(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var closeErr *websocket.CloseError
+	return errors.As(err, &closeErr) && closeErr.Text == relayWaitLimitReason
+}
+
 type Receiver struct {
 	P2POptions
+
+	// WaitTimeout is how long Connect waits for the sender; zero means
+	// DefaultReceiveWait.
+	WaitTimeout time.Duration
 
 	relayURL string
 	token    string
@@ -54,9 +81,16 @@ func (r *Receiver) Connect() error {
 	}
 	r.conn = conn
 
-	r.conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
+	wait := r.WaitTimeout
+	if wait <= 0 {
+		wait = DefaultReceiveWait
+	}
+	r.conn.SetReadDeadline(time.Now().Add(wait))
 	_, versionData, err := r.conn.ReadMessage()
 	if err != nil {
+		if waitEnded(err) {
+			return ErrNobodyJoined
+		}
 		return fmt.Errorf("failed to read version message: %w", err)
 	}
 	decryptedVersion, err := crypto.Decrypt(versionData, r.key)

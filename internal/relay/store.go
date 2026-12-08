@@ -43,6 +43,8 @@ type FileStore struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	expiredTotal atomic.Int64
+	// now is the clock; tests replace it before anything is stored.
+	now func() time.Time
 }
 
 func NewFileStore(parent context.Context, log *slog.Logger, expiry time.Duration, maxBytes, perOwner int64) (*FileStore, error) {
@@ -61,6 +63,7 @@ func NewFileStore(parent context.Context, log *slog.Logger, expiry time.Duration
 		log:      log,
 		ctx:      ctx,
 		cancel:   cancel,
+		now:      time.Now,
 	}
 	go fs.cleanupLoop()
 	return fs, nil
@@ -210,9 +213,7 @@ func isTimeout(err error) bool {
 
 // has reports whether token is taken.
 func (fs *FileStore) has(token string) bool {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-	_, exists := fs.files[token]
+	_, exists := fs.Get(token)
 	return exists
 }
 
@@ -229,7 +230,7 @@ func (fs *FileStore) commit(tmpPath, filename string, size int64, clientToken, o
 		token = genToken()
 	}
 	fs.mu.Lock()
-	if _, exists := fs.files[token]; exists {
+	if f, exists := fs.files[token]; exists && !fs.expireIfDueLocked(token, f) {
 		fs.mu.Unlock()
 		os.Remove(tmpPath)
 		return "", errTokenExists
@@ -238,7 +239,7 @@ func (fs *FileStore) commit(tmpPath, filename string, size int64, clientToken, o
 		Path:      tmpPath,
 		Filename:  filename,
 		Size:      size,
-		CreatedAt: time.Now(),
+		CreatedAt: fs.now(),
 		Owner:     owner,
 	}
 	fs.mu.Unlock()
@@ -266,11 +267,44 @@ func (fs *FileStore) Store(filename string, r io.Reader, clientToken, owner stri
 	return fs.commit(tmp.Name(), filename, size, clientToken, owner)
 }
 
+// Get returns the blob stored under token. A blob past its expiry is not
+// found, and is removed here instead of waiting for the next sweep.
 func (fs *FileStore) Get(token string) (*StoredFile, bool) {
 	fs.mu.RLock()
-	defer fs.mu.RUnlock()
 	f, ok := fs.files[token]
-	return f, ok
+	due := ok && fs.due(f)
+	fs.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	if !due {
+		return f, true
+	}
+	fs.mu.Lock()
+	if cur, still := fs.files[token]; still && cur == f {
+		fs.expireIfDueLocked(token, f)
+	}
+	fs.mu.Unlock()
+	return nil, false
+}
+
+// due reports whether f has reached its expiry.
+func (fs *FileStore) due(f *StoredFile) bool {
+	return fs.now().Sub(f.CreatedAt) >= fs.expiry
+}
+
+// expireIfDueLocked removes f when it has expired and reports whether it did.
+// fs.mu is held for writing.
+func (fs *FileStore) expireIfDueLocked(token string, f *StoredFile) bool {
+	if !fs.due(f) {
+		return false
+	}
+	os.Remove(f.Path)
+	delete(fs.files, token)
+	fs.Release(f.Owner, f.Size)
+	fs.expiredTotal.Add(1)
+	fs.log.Info("file expired", "token", shortToken(token))
+	return true
 }
 
 func (fs *FileStore) Stats() (count int, totalBytes int64) {
@@ -287,26 +321,39 @@ func (fs *FileStore) ExpiredTotal() int64 {
 	return fs.expiredTotal.Load()
 }
 
+// sweepInterval is how often expired blobs are deleted from disk: a quarter
+// of the expiry, at most a minute. Get enforces the expiry itself, so this
+// only bounds how long an expired blob stays on disk.
+func sweepInterval(expiry time.Duration) time.Duration {
+	d := expiry / 4
+	if d > time.Minute {
+		d = time.Minute
+	}
+	if d < 100*time.Millisecond {
+		d = 100 * time.Millisecond
+	}
+	return d
+}
+
 func (fs *FileStore) cleanupLoop() {
-	ticker := time.NewTicker(1 * time.Minute)
+	ticker := time.NewTicker(sweepInterval(fs.expiry))
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			fs.mu.Lock()
-			for token, f := range fs.files {
-				if time.Since(f.CreatedAt) > fs.expiry {
-					os.Remove(f.Path)
-					delete(fs.files, token)
-					fs.Release(f.Owner, f.Size)
-					fs.expiredTotal.Add(1)
-					fs.log.Info("file expired", "token", shortToken(token))
-				}
-			}
-			fs.mu.Unlock()
+			fs.sweep()
 		case <-fs.ctx.Done():
 			return
 		}
+	}
+}
+
+// sweep removes every expired blob.
+func (fs *FileStore) sweep() {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for token, f := range fs.files {
+		fs.expireIfDueLocked(token, f)
 	}
 }
 
