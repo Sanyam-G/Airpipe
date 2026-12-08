@@ -4,3 +4,5 @@
 *.exe
 /tmp/
 /build/
+/cmd/airpipe/airpipe
+/cmd/relay/relay
