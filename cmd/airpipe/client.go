@@ -337,6 +337,12 @@ func checkMailboxFits(what string, items []mailbox.File, bundle bool, sourceByte
 	if strings.HasPrefix(what, "these ") {
 		verb = "are"
 	}
+	if sourceBytes <= info.mailboxLimit() {
+		// The files alone fit; the framing and encryption do not. Saying
+		// "500.0 MB; stores up to 500 MB" would read as equal sizes refused.
+		return failf(exitTooLarge, nil, "%s %s %s, which with encryption added is more than the %s this relay stores per transfer. Use direct mode (-d), which has no size limit.",
+			what, verb, fmtBytes(sourceBytes), fmtLimit(info.mailboxLimit()))
+	}
 	return failf(exitTooLarge, nil, "%s %s %s; this relay stores up to %s per transfer. Use direct mode (-d), which has no size limit.",
 		what, verb, fmtBytes(sourceBytes), fmtLimit(info.mailboxLimit()))
 }

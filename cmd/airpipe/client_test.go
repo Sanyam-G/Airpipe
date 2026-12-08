@@ -53,7 +53,7 @@ func TestCheckMailboxFits(t *testing.T) {
 		t.Fatalf("499 MiB under a 500 MiB cap: %v", err)
 	}
 	err := checkMailboxFits("f500m.bin", one("f500m.bin", 500*mib), false, 500*mib, relay500)
-	const want = "f500m.bin is 500.0 MB; this relay stores up to 500 MB per transfer. Use direct mode (-d), which has no size limit."
+	const want = "f500m.bin is 500.0 MB, which with encryption added is more than the 500 MB this relay stores per transfer. Use direct mode (-d), which has no size limit."
 	if err == nil || err.Error() != want {
 		t.Fatalf("500 MiB under a 500 MiB cap:\n got %v\nwant %s", err, want)
 	}
@@ -71,6 +71,11 @@ func TestCheckMailboxFits(t *testing.T) {
 	three := []mailbox.File{{Name: "a", Size: 30 * mib}, {Name: "b", Size: 30 * mib}, {Name: "c", Size: 1}}
 	err = checkMailboxFits("these 3 files", three, true, 60*mib+1, small)
 	if err == nil || !strings.Contains(err.Error(), "these 3 files are 60.0 MB; this relay stores up to 60 MB per transfer") {
+		t.Fatalf("bundle over a 60 MiB cap: %v", err)
+	}
+	// Files that fit only without the framing say so.
+	err = checkMailboxFits("these 2 files", three[:2], true, 60*mib, small)
+	if err == nil || !strings.Contains(err.Error(), "these 2 files are 60.0 MB, which with encryption added is more than the 60 MB") {
 		t.Fatalf("bundle over a 60 MiB cap: %v", err)
 	}
 	// A relay with a larger cap: the mailbox format still ends at 500 MiB.
