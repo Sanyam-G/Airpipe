@@ -116,3 +116,14 @@ func TestP2P_NoSTUNServers(t *testing.T) {
 		t.Fatalf("transport = %q, want p2p", transport)
 	}
 }
+
+// A sender whose negotiation timer fires while ICE candidates are still being
+// written must not write to the websocket from two goroutines.
+func TestSenderTimeoutThenRelayPath(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		transport := runLivePair(t, "sender-timeout-01", transfer.P2POptions{NegotiateTimeout: 15 * time.Millisecond}, transfer.P2POptions{})
+		if transport != "ws" && transport != "p2p" {
+			t.Fatalf("transport = %q", transport)
+		}
+	}
+}

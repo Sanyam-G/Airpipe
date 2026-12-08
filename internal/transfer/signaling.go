@@ -129,6 +129,12 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 			}
 		}
 	}()
+	// gorilla allows one writer at a time: the candidate writer must be gone
+	// before the caller writes to conn again, whichever way this returns.
+	defer func() {
+		cancel()
+		<-trickleDone
+	}()
 
 	openCh := make(chan struct{})
 	go func() {
@@ -220,6 +226,12 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 				return
 			}
 		}
+	}()
+	// gorilla allows one writer at a time: the candidate writer must be gone
+	// before the caller writes to conn again, whichever way this returns.
+	defer func() {
+		cancel()
+		<-trickleDone
 	}()
 
 	openCh := make(chan struct{})
