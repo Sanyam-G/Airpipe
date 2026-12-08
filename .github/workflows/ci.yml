@@ -1,18 +1,235 @@
 name: CI
 
+# Every pull request, every push to a branch, and once a week (new Go
+# releases and new advisories arrive without a commit). Pushes to main and
+# tags run the same jobs through release.yml, which calls this workflow and
+# publishes nothing until it passed.
 on:
   push:
-    branches: [main]
+    branches-ignore: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.x"
+  STATICCHECK_VERSION: v0.8.2
+  GOVULNCHECK_VERSION: v1.10.0
 
 jobs:
-  test:
+  lint:
+    name: gofmt, vet, staticcheck, shellcheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.25"
-      - run: go vet ./...
-      - run: go test ./...
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt would change:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet (linux, darwin, windows)
+        run: |
+          for os in linux darwin windows; do
+            echo "== GOOS=$os"
+            GOOS="$os" go vet ./...
+          done
+          go vet -tags e2e ./test/...
+      - name: staticcheck
+        run: go run "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}" ./...
+      - name: shellcheck (install scripts)
+        run: shellcheck install.sh internal/relay/static/install.sh
+
+  test:
+    name: go test -race, coverage
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: go test -race
+        run: go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+      - name: Total coverage
+        run: go tool cover -func=coverage.out | tail -1
+      - name: Keep the coverage profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+      - name: Upload coverage to Codecov
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.out
+          token: ${{ env.CODECOV_TOKEN }}
+
+  test-os:
+    name: go test -short (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # The Windows leg has never run. Until it has passed once it reports
+    # without failing the workflow, so that it cannot hold back a release.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: go test -short
+        run: go test -short -count=1 ./...
+
+  cross-build:
+    name: build the six release targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p "$RUNNER_TEMP/cross"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            echo "== $target"
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o "$RUNNER_TEMP/cross/" ./cmd/airpipe ./cmd/relay
+          done
+
+  e2e:
+    name: transfers between built binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: go test -tags e2e
+        run: go test -tags e2e -count=1 -v ./test/e2e
+
+  compat:
+    name: this commit against the latest release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: Build the latest release
+        run: |
+          tag="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -z "$tag" ]; then
+            echo "no release tag in this clone"
+            exit 1
+          fi
+          echo "released version: $tag"
+          git worktree add --detach "$RUNNER_TEMP/released" "$tag"
+          cd "$RUNNER_TEMP/released"
+          go build -o "$RUNNER_TEMP/airpipe-released" ./cmd/airpipe
+          go build -o "$RUNNER_TEMP/relay-released" ./cmd/relay
+      - name: go test ./test/compat
+        run: |
+          AIRPIPE_COMPAT_CLI="$RUNNER_TEMP/airpipe-released" \
+          AIRPIPE_COMPAT_RELAY="$RUNNER_TEMP/relay-released" \
+          go test -count=1 -v ./test/compat
+
+  node:
+    name: page scripts under node
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: node --test
+        run: node --test "internal/relay/static/test/*.test.mjs"
+
+  fuzz:
+    name: 20 s of fuzzing per target
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: go test -fuzz
+        run: |
+          found=0
+          for pkg in $(go list ./...); do
+            for name in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+              found=$((found + 1))
+              echo "== $pkg $name"
+              go test -run '^$' -fuzz "^${name}\$" -fuzztime 20s "$pkg"
+            done
+          done
+          echo "fuzz targets run: $found"
+          test "$found" -gt 0
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    # An advisory for the standard library can arrive before the Go release
+    # that fixes it. On pushes and pull requests a finding is shown on this
+    # job without failing the workflow, so a release is not held back by
+    # something no commit can fix; the weekly run fails on it.
+    continue-on-error: ${{ github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: govulncheck
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  docker:
+    name: relay image builds and answers /health
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: docker build
+        run: docker build --build-arg VERSION=ci-check -t airpipe-relay:ci .
+      - name: Start the container and read /health
+        run: |
+          docker run -d --name relay -p 127.0.0.1:8080:8080 airpipe-relay:ci
+          for _ in $(seq 1 30); do
+            if health="$(curl -fsS http://127.0.0.1:8080/health)"; then
+              echo "$health"
+              echo "$health" | grep -q '"version":"ci-check"'
+              docker rm -f relay
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the relay in the container did not answer /health"
+          docker logs relay
+          docker rm -f relay
+          exit 1
