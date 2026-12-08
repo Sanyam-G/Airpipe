@@ -388,3 +388,39 @@ func TestDirectTransferSurvivesTheRelayGoingAway(t *testing.T) {
 		t.Fatal("receiver did not finish")
 	}
 }
+
+// A receiver that has everything closes its connections at once, so the relay
+// reports it as gone while the sender may still hold bytes that were never
+// acknowledged. After SessionEnd was written that is a finished transfer, not
+// a receiver that left.
+func TestSenderReportsSuccessWhenTheReceiverFinishesAndCloses(t *testing.T) {
+	wsURL, _ := startRealRelay(t)
+	key, _ := crypto.GenerateKey()
+	for _, size := range []int{2000, 300_000, 1 << 20, 1 << 20, 1 << 20, 3 << 20} {
+		path, content := randomFile(t, size)
+		dest := t.TempDir()
+
+		s := transfer.NewSender(wsURL, leftToken, key)
+		s.P2POptions = transfer.P2POptions{STUN: []string{}}
+		if err := s.ConnectLive(); err != nil {
+			t.Fatal(err)
+		}
+		result := startReceiver(t, wsURL, key, dest)
+		if err := s.WaitForPeer(10 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		sendErr := s.SendFiles([]string{path}, nil)
+		transportWasDirect := sendErr == nil || !strings.Contains(sendErr.Error(), "relay")
+		s.Close()
+		res := <-result
+		if res.err != nil {
+			t.Fatalf("%d bytes: receive: %v", size, res.err)
+		}
+		if got, _ := os.ReadFile(res.path); !bytes.Equal(got, content) {
+			t.Fatalf("%d bytes: content differs", size)
+		}
+		if sendErr != nil {
+			t.Fatalf("%d bytes: the receiver has the whole file, the sender reported: %v (direct: %v)", size, sendErr, transportWasDirect)
+		}
+	}
+}

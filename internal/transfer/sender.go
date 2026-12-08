@@ -41,6 +41,15 @@ type Sender struct {
 	receiverLeft atomic.Bool
 }
 
+func isClosed(peer *p2p.Peer) bool {
+	select {
+	case <-peer.Closed():
+		return true
+	default:
+		return false
+	}
+}
+
 func NewSender(relayURL, token string, key []byte) *Sender {
 	return &Sender{relayURL: relayURL, token: token, key: key}
 }
@@ -155,10 +164,10 @@ func (s *Sender) wsSendWire() func([]byte) error {
 func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) error, err error) {
 	switch s.transport {
 	case senderTransportP2P:
-		if s.receiverLeft.Load() {
-			return nil, ErrReceiverLeft
-		}
-		if s.peer == nil || !s.peer.IsOpen() {
+		if s.peer == nil || !s.peer.IsOpen() || isClosed(s.peer) {
+			if s.receiverLeft.Load() {
+				return nil, ErrReceiverLeft
+			}
 			return nil, fmt.Errorf("p2p transport closed")
 		}
 		return s.peer.Send, nil
@@ -209,6 +218,9 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 		return fmt.Errorf("no files to send")
 	}
 	ctx := s.context()
+	// A receiver reported gone before this batch began cannot have asked
+	// for it; one reported gone at the end may simply have finished.
+	goneBefore := s.receiverLeft.Load()
 
 	sendWire, err := s.negotiateOrReuse(ctx)
 	if err != nil {
@@ -247,8 +259,12 @@ func (s *Sender) SendBatch(paths []string, progressFn func(fileIndex int, sent, 
 			s.transport = senderTransportIdle
 			return fmt.Errorf("send session end: %w", sigErr)
 		}
-		// A receiver that left with data still unsent did not get it all.
-		if drained := s.peer.WaitDrain(10 * time.Second); !drained && s.receiverLeft.Load() {
+		// Everything is written. A receiver that has the last byte closes at
+		// once, and the relay then reports it as gone while this side may
+		// still hold bytes that were never acknowledged: that is a finished
+		// transfer. Only a receiver that was already gone when the batch
+		// began is an error here.
+		if drained := s.peer.WaitDrain(10 * time.Second); !drained && goneBefore {
 			s.peer.Discard()
 			s.peer = nil
 			s.transport = senderTransportIdle
