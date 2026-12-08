@@ -1,8 +1,10 @@
 package p2p
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestParseSTUN(t *testing.T) {
@@ -42,5 +44,36 @@ func TestICEServers(t *testing.T) {
 	}
 	if got := iceServers([]string{"stun:x.example:1"}); len(got) != 1 || got[0].URLs[0] != "stun:x.example:1" {
 		t.Fatalf("custom list = %#v", got)
+	}
+}
+
+func TestDiscardMarksClosedAtOnce(t *testing.T) {
+	p, err := NewPeerWithSTUN(RoleOfferer, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CreateOffer(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.Discard()
+	select {
+	case <-p.Closed():
+	default:
+		t.Fatal("Closed() is still open after Discard returned")
+	}
+	// Close after Discard is safe and waits for nothing new.
+	done := make(chan struct{})
+	go func() {
+		p.Close()
+		p.Discard()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close after Discard did not return")
+	}
+	if p.IsOpen() {
+		t.Fatal("a discarded peer reports an open data channel")
 	}
 }

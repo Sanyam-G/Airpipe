@@ -99,11 +99,11 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 
 	offer, err := peer.CreateOffer(negCtx)
 	if err != nil {
-		peer.Close()
+		peer.Discard()
 		return nil, err
 	}
 	if err := writeSignalMsg(conn, key, NewSDPOfferMessage(offer)); err != nil {
-		peer.Close()
+		peer.Discard()
 		return nil, err
 	}
 
@@ -146,7 +146,7 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 		select {
 		case <-openCh:
 			if !peer.IsOpen() {
-				peer.Close()
+				peer.Discard()
 				return nil, fmt.Errorf("datachannel did not open within %s", timeout)
 			}
 			cancel()
@@ -154,27 +154,27 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 			return peer, nil
 		case r, ok := <-reads:
 			if !ok {
-				peer.Close()
+				peer.Discard()
 				return nil, fmt.Errorf("signaling channel closed")
 			}
 			if r.err != nil {
-				peer.Close()
+				peer.Discard()
 				return nil, fmt.Errorf("read signal: %w", r.err)
 			}
 			switch r.msg.Type {
 			case MsgTypeSDPAnswer:
 				if err := peer.SetRemoteAnswer(negCtx, string(r.msg.Payload)); err != nil {
-					peer.Close()
+					peer.Discard()
 					return nil, fmt.Errorf("set remote answer: %w", err)
 				}
 			case MsgTypeICECandidate:
 				_ = peer.AddICECandidate(r.msg.Payload)
 			case MsgTypeP2PFail:
-				peer.Close()
+				peer.Discard()
 				return nil, fmt.Errorf("peer reported p2p failure: %s", Printable(string(r.msg.Payload)))
 			}
 		case <-negCtx.Done():
-			peer.Close()
+			peer.Discard()
 			return nil, negCtx.Err()
 		}
 	}
@@ -191,11 +191,11 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 
 	answer, err := peer.SetRemoteOffer(negCtx, offerSDP)
 	if err != nil {
-		peer.Close()
+		peer.Discard()
 		return nil, nil, nil, err
 	}
 	if err := writeSignalMsg(conn, key, NewSDPAnswerMessage(answer)); err != nil {
-		peer.Close()
+		peer.Discard()
 		return nil, nil, nil, err
 	}
 
@@ -254,11 +254,11 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 			dcOpen = true
 		case r, ok := <-reads:
 			if !ok {
-				peer.Close()
+				peer.Discard()
 				return nil, nil, nil, fmt.Errorf("signaling channel closed")
 			}
 			if r.err != nil {
-				peer.Close()
+				peer.Discard()
 				stopReader()
 				return nil, nil, nil, fmt.Errorf("read signal: %w", r.err)
 			}
@@ -268,12 +268,12 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 			case MsgTypeP2PReady:
 				p2pReady = true
 			case MsgTypeP2PFail:
-				peer.Close()
+				peer.Discard()
 				return nil, tailReader(reads), stopReader, ErrPeerP2PFail
 			}
 		case <-negCtx.Done():
 			// our timer fired before the sender's P2P_FAIL arrived, fall back to ws anyway
-			peer.Close()
+			peer.Discard()
 			return nil, tailReader(reads), stopReader, ErrPeerP2PFail
 		}
 	}

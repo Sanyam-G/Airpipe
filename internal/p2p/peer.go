@@ -80,7 +80,8 @@ type Peer struct {
 	incoming        chan []byte
 
 	closed     chan struct{}
-	closeOnce  sync.Once
+	closedOnce sync.Once // guards closed
+	closeOnce  sync.Once // guards the teardown
 	incomingMu sync.Mutex
 	incClosed  bool
 }
@@ -280,8 +281,8 @@ func (p *Peer) IsOpen() bool {
 }
 
 func (p *Peer) Close() error {
+	p.markClosed()
 	p.closeOnce.Do(func() {
-		close(p.closed)
 		if p.dc != nil {
 			p.dc.Close()
 		}
@@ -289,6 +290,19 @@ func (p *Peer) Close() error {
 		p.closeIncoming()
 	})
 	return nil
+}
+
+func (p *Peer) markClosed() {
+	p.closedOnce.Do(func() { close(p.closed) })
+}
+
+// Discard closes the peer without waiting for the teardown. Closing a pion
+// connection waits for ICE gathering to stop, and gathering can sit in the
+// lookup of a STUN host for seconds; a caller that gave up on the direct
+// path and only needs to move on uses this. Closed() is closed on return.
+func (p *Peer) Discard() {
+	p.markClosed()
+	go p.Close()
 }
 
 // WaitDrain blocks until the send buffer is empty, the timeout elapses, or
