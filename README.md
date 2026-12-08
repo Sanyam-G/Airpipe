@@ -10,7 +10,7 @@ Send a file to any device by sharing a passphrase. It streams straight from one 
 
 ```bash
 # Linux and macOS: downloads the latest release, checks it against the
-# release's SHA256SUMS, installs to /usr/local/bin (or ~/.local/bin)
+# release's SHA256SUMS when it has one, installs to /usr/local/bin (or ~/.local/bin)
 curl -fsSL https://airpipe.sanyamgarg.com/install.sh | sh
 
 # into another directory
@@ -28,7 +28,7 @@ go install github.com/Sanyam-G/Airpipe/v5/cmd/airpipe@latest
 irm https://github.com/Sanyam-G/Airpipe/releases/latest/download/airpipe-windows-amd64.exe -OutFile airpipe.exe
 ```
 
-Releases exist for Linux, macOS and Windows on amd64 and arm64, each with a `SHA256SUMS` file and a build provenance attestation ([how to verify](docs/release-process.md#verifying-a-download)). `airpipe update` replaces the binary with the latest release (`airpipe update --check` only looks); with Homebrew, use `brew upgrade airpipe`.
+Releases exist for Linux, macOS and Windows on amd64 and arm64. Releases after v5.1.0 also carry a `SHA256SUMS` file and a build provenance attestation ([how to verify](docs/release-process.md#verifying-a-download)); v5.1.0 and older have neither. `airpipe update` replaces the binary with the latest release (`airpipe update --check` only looks); with Homebrew, use `brew upgrade airpipe`.
 
 v5 changed how a passphrase becomes a key, so v5 can't exchange files with v4 or older, and a v5 relay turns older clients away with a message to update. Update both ends.
 
@@ -110,7 +110,7 @@ Open [`/live`](https://airpipe.sanyamgarg.com/live) for a passphrase + QR, no in
 docker run -p 8080:8080 ghcr.io/sanyam-g/airpipe-relay
 ```
 
-One Go binary bundling the web pages, fonts and install script. Or clone and `docker compose up -d` (ships an opt-in Watchtower auto-updater). Every image is also tagged `:sha-<commit>` and releases as `:vX.Y.Z`, so a deployment can be pinned or [rolled back](docs/release-process.md#rolling-the-relay-back).
+One Go binary bundling the web pages, fonts and install script. Or clone and `docker compose up -d` (ships an opt-in Watchtower auto-updater). Images built after v5.1.0 are also tagged `:sha-<commit>`, and releases are tagged `:vX.Y.Z`, so a deployment can be pinned or [rolled back](docs/release-process.md#rolling-the-relay-back).
 
 Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.example` (or `--relay` per call). Tunables, all optional:
 
