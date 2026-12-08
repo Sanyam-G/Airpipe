@@ -20,12 +20,17 @@ func cmdSend(relay string, args []string) error {
 	sendFS := flag.NewFlagSet("send", flag.ContinueOnError)
 	mode := sendFS.String("mode", "", "p2p | mailbox (default: prompt)")
 	stayOpen := sendFS.Bool("stay-open", false, "after each p2p batch, prompt for more files (requires receiver --stay-open)")
+	noP2P := sendFS.Bool("no-p2p", false, "skip the direct connection and send through the relay (or set AIRPIPE_NO_P2P=1)")
 	if err := sendFS.Parse(args); err != nil {
 		return err
 	}
 	files := sendFS.Args()
 	if len(files) == 0 {
-		return fmt.Errorf("usage: airpipe send [--stay-open] [--mode p2p|mailbox] <file> [file2...]")
+		return fmt.Errorf("usage: airpipe send [--stay-open] [--no-p2p] [--mode p2p|mailbox] <file> [file2...]")
+	}
+	p2pOpts, err := p2pOptions(*noP2P)
+	if err != nil {
+		return err
 	}
 
 	anyDir := false
@@ -106,9 +111,9 @@ func cmdSend(relay string, args []string) error {
 	switch resolvedMode {
 	case "p2p":
 		if p2pNative != nil {
-			return sendP2P(wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen)
+			return sendP2P(wsRelay, httpRelay, p2pNative, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts)
 		}
-		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen)
+		return sendP2P(wsRelay, httpRelay, []string{uploadPath}, phrase, derivedToken, derivedKey, *stayOpen, p2pOpts)
 	case "mailbox":
 		if len(mailboxNative) > 0 {
 			return sendMailboxNative(httpRelay, mailboxNative, phrase, derivedToken, derivedKey)
@@ -220,7 +225,7 @@ func sendMailboxNative(httpRelay string, paths []string, phrase, derivedToken st
 	return nil
 }
 
-func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool) error {
+func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken string, derivedKey []byte, stayOpen bool, p2pOpts transfer.P2POptions) error {
 	if len(paths) == 0 {
 		return fmt.Errorf("nothing to send")
 	}
@@ -228,6 +233,7 @@ func sendP2P(wsRelay, httpRelay string, paths []string, phrase, derivedToken str
 	fmt.Printf("  %sWaiting for receiver to join...%s\n\n", colorDim, colorReset)
 
 	sender := transfer.NewSender(wsRelay, derivedToken, derivedKey)
+	sender.P2POptions = p2pOpts
 	if err := sender.ConnectLive(); err != nil {
 		return fmt.Errorf("connect to relay: %w", err)
 	}

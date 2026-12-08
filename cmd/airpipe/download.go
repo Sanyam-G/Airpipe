@@ -15,7 +15,11 @@ import (
 )
 
 func cmdDownload(relay string, args []string) error {
-	stayOpen, args := parseStayOpenFlags(args)
+	stayOpen, noP2P, args := parseReceiveFlags(args)
+	p2pOpts, err := p2pOptions(noP2P)
+	if err != nil {
+		return err
+	}
 	// The last arg may be a destination dir rather than part of the passphrase.
 	destDir := "."
 	phraseArgs := args
@@ -57,6 +61,7 @@ func cmdDownload(relay string, args []string) error {
 		fmt.Printf("\r  %sNo mailbox transfer; opening direct connection...%s\n\n", colorDim, colorReset)
 		wsRelay := toWS(relay)
 		receiver := transfer.NewReceiver(wsRelay, derivedToken, derivedKey[:])
+		receiver.P2POptions = p2pOpts
 		if err := receiver.ConnectLive(); err != nil {
 			return fmt.Errorf("no transfer found for that passphrase. Either the link expired, the sender gave up, or the passphrase is wrong")
 		}

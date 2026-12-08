@@ -22,7 +22,16 @@ type P2POptions struct {
 	// NegotiateTimeout bounds the wait for the direct connection. Zero means
 	// DefaultNegotiateTimeout.
 	NegotiateTimeout time.Duration
+	// NoP2P skips the direct connection and uses the relay path. The peer is
+	// told with the existing P2PFail message, so released clients follow.
+	NoP2P bool
+	// STUN replaces the built-in STUN list when it is not nil. An empty list
+	// means no STUN server.
+	STUN []string
 }
+
+// noP2PReason is the P2PFail payload sent when the direct path is switched off.
+const noP2PReason = "p2p disabled"
 
 func (o P2POptions) negotiateTimeout() time.Duration {
 	if o.NegotiateTimeout > 0 {
@@ -83,7 +92,7 @@ func negotiateSender(ctx context.Context, conn *websocket.Conn, key []byte, opts
 	negCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	peer, err := p2p.NewPeer(p2p.RoleOfferer)
+	peer, err := p2p.NewPeerWithSTUN(p2p.RoleOfferer, opts.STUN)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +178,7 @@ func negotiateReceiver(ctx context.Context, conn *websocket.Conn, key []byte, of
 	negCtx, cancel := context.WithTimeout(ctx, opts.negotiateTimeout())
 	defer cancel()
 
-	peer, err := p2p.NewPeer(p2p.RoleAnswerer)
+	peer, err := p2p.NewPeerWithSTUN(p2p.RoleAnswerer, opts.STUN)
 	if err != nil {
 		return nil, nil, nil, err
 	}

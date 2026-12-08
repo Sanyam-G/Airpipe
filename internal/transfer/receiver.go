@@ -351,6 +351,15 @@ func (r *Receiver) openReceiveSession() (read msgReader, cleanup receiveSessionC
 
 	switch first.Type {
 	case MsgTypeSDPOffer:
+		if r.NoP2P {
+			// The sender handles P2PFail during negotiation and switches to
+			// the relay path; a sender that ignores it runs into its own
+			// timeout and switches then.
+			if err := writeSignalMsg(r.conn, r.key, NewP2PFailMessage(noP2PReason)); err != nil {
+				return nil, cleanup, nil, fmt.Errorf("signal relay path: %w", err)
+			}
+			return skipSignalling(r.wsReader()), cleanup, nil, nil
+		}
 		peer, tail, stop, nerr := negotiateReceiver(context.Background(), r.conn, r.key, string(first.Payload), r.P2POptions)
 		if nerr != nil {
 			if errors.Is(nerr, ErrPeerP2PFail) {
@@ -385,6 +394,24 @@ func (r *Receiver) wsReader() msgReader {
 			return Message{}, err
 		}
 		return DecodeMessage(plaintext)
+	}
+}
+
+// skipSignalling drops the negotiation frames a sender still emits after the
+// receiver declined the direct connection.
+func skipSignalling(read msgReader) msgReader {
+	return func() (Message, error) {
+		for {
+			msg, err := read()
+			if err != nil {
+				return msg, err
+			}
+			switch msg.Type {
+			case MsgTypeICECandidate, MsgTypeP2PFail, MsgTypeP2PReady, MsgTypeSDPOffer, MsgTypeSDPAnswer:
+				continue
+			}
+			return msg, nil
+		}
 	}
 }
 

@@ -9,7 +9,11 @@ import (
 	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
-func cmdReceive(relay, destDir string, stayOpen bool) error {
+func cmdReceive(relay, destDir string, stayOpen, noP2P bool) error {
+	p2pOpts, err := p2pOptions(noP2P)
+	if err != nil {
+		return err
+	}
 	if err := checkRelay(relay); err != nil {
 		return err
 	}
@@ -35,6 +39,7 @@ func cmdReceive(relay, destDir string, stayOpen bool) error {
 	fmt.Printf("\n  %s%s%s\n\n  %sWaiting for sender...%s\n\n", colorBrand, url, colorReset, colorDim, colorReset)
 
 	receiver := transfer.NewReceiver(wsRelay, token, key)
+	receiver.P2POptions = p2pOpts
 	if err := receiver.Connect(); err != nil {
 		return err
 	}

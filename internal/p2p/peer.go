@@ -5,16 +5,60 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/pion/webrtc/v4"
 )
 
-var defaultICEServers = []webrtc.ICEServer{
-	{URLs: []string{"stun:stun.l.google.com:19302"}},
-	{URLs: []string{"stun:stun1.l.google.com:19302"}},
-	{URLs: []string{"stun:stun.cloudflare.com:3478"}},
+// DefaultSTUN is the STUN list used when the caller names none.
+var DefaultSTUN = []string{
+	"stun:stun.l.google.com:19302",
+	"stun:stun1.l.google.com:19302",
+	"stun:stun.cloudflare.com:3478",
+}
+
+// ParseSTUN reads a STUN setting: empty keeps the built-in list (nil), "none"
+// means no STUN server (host candidates only), anything else is a comma
+// separated list of host:port entries with an optional "stun:" prefix.
+func ParseSTUN(v string) ([]string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil, nil
+	}
+	if strings.EqualFold(v, "none") {
+		return []string{}, nil
+	}
+	out := []string{}
+	for _, entry := range strings.Split(v, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if !strings.HasPrefix(entry, "stun:") && !strings.HasPrefix(entry, "stuns:") {
+			if strings.Contains(entry, "://") || strings.HasPrefix(entry, "turn") {
+				return nil, fmt.Errorf("unsupported STUN entry %q (want host:port)", entry)
+			}
+			entry = "stun:" + entry
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("empty STUN list (use \"none\" for no STUN server)")
+	}
+	return out, nil
+}
+
+func iceServers(stun []string) []webrtc.ICEServer {
+	if stun == nil {
+		stun = DefaultSTUN
+	}
+	servers := make([]webrtc.ICEServer, 0, len(stun))
+	for _, u := range stun {
+		servers = append(servers, webrtc.ICEServer{URLs: []string{u}})
+	}
+	return servers
 }
 
 const backpressureHighMark = 8 << 20
@@ -41,9 +85,16 @@ type Peer struct {
 	incClosed  bool
 }
 
+// NewPeer uses the built-in STUN list.
 func NewPeer(role Role) (*Peer, error) {
+	return NewPeerWithSTUN(role, nil)
+}
+
+// NewPeerWithSTUN uses the given STUN list: nil means the built-in list, an
+// empty list means none.
+func NewPeerWithSTUN(role Role, stun []string) (*Peer, error) {
 	api := webrtc.NewAPI()
-	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: defaultICEServers})
+	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers(stun)})
 	if err != nil {
 		return nil, fmt.Errorf("new peer connection: %w", err)
 	}

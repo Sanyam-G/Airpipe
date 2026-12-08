@@ -46,14 +46,36 @@ func TestFmtBytes(t *testing.T) {
 	}
 }
 
-func TestParseStayOpenFlags(t *testing.T) {
-	stay, rest := parseStayOpenFlags([]string{"--stay-open", "RIVER", "FALCON"})
-	if !stay || len(rest) != 2 {
-		t.Fatalf("got stay=%v rest=%v", stay, rest)
+func TestParseReceiveFlags(t *testing.T) {
+	stay, noP2P, rest := parseReceiveFlags([]string{"--stay-open", "RIVER", "--no-p2p", "FALCON"})
+	if !stay || !noP2P || len(rest) != 2 {
+		t.Fatalf("got stay=%v noP2P=%v rest=%v", stay, noP2P, rest)
 	}
-	stay, rest = parseStayOpenFlags([]string{"RIVER", "FALCON"})
-	if stay || len(rest) != 2 {
-		t.Fatalf("got stay=%v rest=%v", stay, rest)
+	stay, noP2P, rest = parseReceiveFlags([]string{"RIVER", "FALCON"})
+	if stay || noP2P || len(rest) != 2 {
+		t.Fatalf("got stay=%v noP2P=%v rest=%v", stay, noP2P, rest)
+	}
+}
+
+func TestP2POptionsFromEnv(t *testing.T) {
+	t.Setenv("AIRPIPE_NO_P2P", "")
+	t.Setenv("AIRPIPE_STUN", "")
+	opts, err := p2pOptions(false)
+	if err != nil || opts.NoP2P || opts.STUN != nil {
+		t.Fatalf("defaults: %+v, %v", opts, err)
+	}
+	if opts, _ := p2pOptions(true); !opts.NoP2P {
+		t.Fatal("--no-p2p was not applied")
+	}
+	t.Setenv("AIRPIPE_NO_P2P", "1")
+	t.Setenv("AIRPIPE_STUN", "none")
+	opts, err = p2pOptions(false)
+	if err != nil || !opts.NoP2P || opts.STUN == nil || len(opts.STUN) != 0 {
+		t.Fatalf("env: %+v, %v", opts, err)
+	}
+	t.Setenv("AIRPIPE_STUN", "turn:relay.example:3478")
+	if _, err := p2pOptions(false); err == nil {
+		t.Fatal("a TURN entry was accepted as STUN")
 	}
 }
 

@@ -6,6 +6,9 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/Sanyam-G/Airpipe/v5/internal/p2p"
+	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
 )
 
 const defaultRelay = "https://airpipe.sanyamgarg.com"
@@ -39,20 +42,20 @@ func main() {
 	switch args[0] {
 	case "send":
 		if len(args) < 2 {
-			fmt.Println("Usage: airpipe send [--stay-open] [--mode p2p|mailbox] <file> [file2...]")
+			fmt.Println("Usage: airpipe send [--stay-open] [--no-p2p] [--mode p2p|mailbox] <file> [file2...]")
 			os.Exit(1)
 		}
 		err = cmdSend(*relay, args[1:])
 	case "receive":
-		stayOpen, rest := parseStayOpenFlags(args[1:])
+		stayOpen, noP2P, rest := parseReceiveFlags(args[1:])
 		dir := "."
 		if len(rest) >= 1 {
 			dir = rest[0]
 		}
-		err = cmdReceive(*relay, dir, stayOpen)
+		err = cmdReceive(*relay, dir, stayOpen, noP2P)
 	case "download":
 		if len(args) < 2 {
-			fmt.Println("Usage: airpipe download [--stay-open] <WORD WORD WORD WORD NN> [dir]")
+			fmt.Println("Usage: airpipe download [--stay-open] [--no-p2p] <WORD WORD WORD WORD NN> [dir]")
 			os.Exit(1)
 		}
 		err = cmdDownload(*relay, args[1:])
@@ -73,13 +76,31 @@ func main() {
 	}
 }
 
-func parseStayOpenFlags(args []string) (stayOpen bool, rest []string) {
+// parseReceiveFlags pulls the flags shared by receive and download out of args.
+func parseReceiveFlags(args []string) (stayOpen, noP2P bool, rest []string) {
 	for _, a := range args {
-		if a == "--stay-open" {
+		switch a {
+		case "--stay-open":
 			stayOpen = true
-			continue
+		case "--no-p2p":
+			noP2P = true
+		default:
+			rest = append(rest, a)
 		}
-		rest = append(rest, a)
 	}
-	return stayOpen, rest
+	return stayOpen, noP2P, rest
+}
+
+// p2pOptions merges the --no-p2p flag with AIRPIPE_NO_P2P and AIRPIPE_STUN.
+func p2pOptions(noP2PFlag bool) (transfer.P2POptions, error) {
+	stun, err := p2p.ParseSTUN(os.Getenv("AIRPIPE_STUN"))
+	if err != nil {
+		return transfer.P2POptions{}, fmt.Errorf("AIRPIPE_STUN: %w", err)
+	}
+	noP2P := noP2PFlag
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIRPIPE_NO_P2P"))) {
+	case "1", "true", "yes", "on":
+		noP2P = true
+	}
+	return transfer.P2POptions{NoP2P: noP2P, STUN: stun}, nil
 }

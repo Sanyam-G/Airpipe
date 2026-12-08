@@ -38,6 +38,18 @@ func NewSender(relayURL, token string, key []byte) *Sender {
 	return &Sender{relayURL: relayURL, token: token, key: key}
 }
 
+// Transport reports the path the current session uses: "p2p", "ws" (through
+// the relay) or "" before the first batch.
+func (s *Sender) Transport() string {
+	switch s.transport {
+	case senderTransportP2P:
+		return "p2p"
+	case senderTransportWS:
+		return "ws"
+	}
+	return ""
+}
+
 func (s *Sender) Connect() error {
 	url := fmt.Sprintf("%s/ws/%s", s.relayURL, s.token)
 	conn, _, err := relayDialer.Dial(url, nil)
@@ -138,6 +150,15 @@ func (s *Sender) negotiateOrReuse(ctx context.Context) (sendWire func([]byte) er
 	case senderTransportWS:
 		return s.wsSendWire(), nil
 	case senderTransportIdle:
+		if s.NoP2P {
+			// Same message a failed negotiation sends, without the wait.
+			if err := writeSignalMsg(s.conn, s.key, NewP2PFailMessage(noP2PReason)); err != nil {
+				return nil, fmt.Errorf("signal relay path: %w", err)
+			}
+			fmt.Fprintln(os.Stderr, "transport: ws (p2p disabled)")
+			s.transport = senderTransportWS
+			return s.wsSendWire(), nil
+		}
 		peer, nerr := negotiateSender(ctx, s.conn, s.key, s.P2POptions)
 		if nerr == nil {
 			fmt.Fprintln(os.Stderr, "transport: p2p")

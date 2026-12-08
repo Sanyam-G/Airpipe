@@ -1,0 +1,118 @@
+package transfer_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Sanyam-G/Airpipe/v5/internal/crypto"
+	"github.com/Sanyam-G/Airpipe/v5/internal/transfer"
+)
+
+// runLivePair sends 200 KiB from a live Sender to a live Receiver through the
+// test relay and returns the transport the sender ended up on.
+func runLivePair(t *testing.T, token string, senderOpts, receiverOpts transfer.P2POptions) string {
+	t.Helper()
+	relay := startTestRelay(t)
+	defer relay.Close()
+	relayURL := "ws" + relay.URL[4:]
+
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := make([]byte, 200<<10)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "payload.bin")
+	if err := os.WriteFile(src, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	destDir := t.TempDir()
+
+	sender := transfer.NewSender(relayURL, token, key)
+	sender.P2POptions = senderOpts
+	if err := sender.ConnectLive(); err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+
+	var wg sync.WaitGroup
+	var recvPath string
+	var recvErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r := transfer.NewReceiver(relayURL, token, key)
+		r.P2POptions = receiverOpts
+		if err := r.ConnectLive(); err != nil {
+			recvErr = err
+			return
+		}
+		defer r.Close()
+		recvPath, recvErr = r.ReceiveFile(destDir, nil)
+	}()
+
+	if err := sender.WaitForPeer(10 * time.Second); err != nil {
+		t.Fatalf("wait for peer: %v", err)
+	}
+	// SendBatch keeps the transport state readable; SendFiles resets it.
+	if err := sender.SendBatch([]string{src}, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	transport := sender.Transport()
+	sender.Close()
+	wg.Wait()
+	if recvErr != nil {
+		t.Fatalf("receive: %v", recvErr)
+	}
+	got, err := os.ReadFile(recvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("content mismatch: got %d bytes, want %d", len(got), len(content))
+	}
+	return transport
+}
+
+func TestNoP2P_SenderUsesRelayPathAtOnce(t *testing.T) {
+	start := time.Now()
+	transport := runLivePair(t, "nop2p-sender-0001", transfer.P2POptions{NoP2P: true}, transfer.P2POptions{})
+	if transport != "ws" {
+		t.Fatalf("transport = %q, want ws", transport)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %s; the relay path must not wait for a negotiation timeout", d)
+	}
+}
+
+func TestNoP2P_ReceiverDeclinesOffer(t *testing.T) {
+	start := time.Now()
+	transport := runLivePair(t, "nop2p-recv-00001", transfer.P2POptions{}, transfer.P2POptions{NoP2P: true})
+	if transport != "ws" {
+		t.Fatalf("transport = %q, want ws", transport)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %s; the sender must switch as soon as P2PFail arrives", d)
+	}
+}
+
+func TestNoP2P_BothSides(t *testing.T) {
+	if transport := runLivePair(t, "nop2p-both-00001", transfer.P2POptions{NoP2P: true}, transfer.P2POptions{NoP2P: true}); transport != "ws" {
+		t.Fatalf("transport = %q, want ws", transport)
+	}
+}
+
+// Without any STUN server two peers on one host still pair over host candidates.
+func TestP2P_NoSTUNServers(t *testing.T) {
+	none := transfer.P2POptions{STUN: []string{}}
+	if transport := runLivePair(t, "nostun-p2p-00001", none, none); transport != "p2p" {
+		t.Fatalf("transport = %q, want p2p", transport)
+	}
+}
