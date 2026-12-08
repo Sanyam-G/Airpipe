@@ -7,10 +7,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20261208b">
+<link rel="stylesheet" href="/static/style.css?v=20261208c">
 </head>
 <body>
 
@@ -67,7 +64,7 @@
 
   <section id="batch-done" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 style="color:var(--accent)">Batch sent</h2>
+    <h2 class="accent">Batch sent</h2>
     <div class="transport" id="batch-done-transport"></div>
     <div class="filename" id="batch-done-name">-</div>
     <div class="size-info" id="batch-done-size"></div>
@@ -79,14 +76,14 @@
 
   <section id="complete" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 style="color:var(--accent)">Transfer complete</h2>
+    <h2 class="accent">Transfer complete</h2>
     <div class="transport" id="done-transport"></div>
     <div class="filename" id="done-name">-</div>
     <div class="size-info" id="done-size"></div>
   </section>
 
   <section id="error" class="block hidden">
-    <h2 style="color:var(--accent)">Error</h2>
+    <h2 class="accent">Error</h2>
     <div class="filename message" id="errmsg">-</div>
   </section>
 

@@ -28,14 +28,26 @@
   const limit = parseInt(list.dataset.limit || '0', 10) || 30;
   const isCompact = list.classList.contains('cl-line');
 
+  // Release notes and names come from api.github.com and are placed in the
+  // page as HTML: every character that can end a text node or an attribute
+  // value is escaped first.
   function esc(s) {
-    return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  // A link target is used only when it is an https address without spaces,
+  // quotes or angle brackets.
+  function httpsURL(s) {
+    return /^https:\/\/[^\s<>"']+$/.test(s || '') ? s : '';
   }
   function md(s) {
     s = esc(s);
     s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (all, text, target) {
+      // target is already escaped; any other scheme leaves the text only.
+      return httpsURL(target) ? '<a href="' + target + '" target="_blank" rel="noopener">' + text + '</a>' : text;
+    });
     const lines = s.split('\n');
     const out = [];
     let inUl = false;
@@ -62,15 +74,16 @@
   function fmtDate(iso) {
     return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   }
+  const releasesPage = 'https://github.com/Sanyam-G/Airpipe/releases';
   function renderCompact(rels) {
     return rels.map(function (r) {
       const tag = r.tag_name || r.name || '';
       const date = fmtDate(r.published_at);
       const summary = firstLine(r.body) || 'No notes';
       return ''
-        + '<a class="cl-row" href="' + esc(r.html_url) + '" target="_blank" rel="noopener">'
+        + '<a class="cl-row" href="' + esc(httpsURL(r.html_url) || releasesPage) + '" target="_blank" rel="noopener">'
         +   '<span class="cl-row-tag">' + esc(tag) + '</span>'
-        +   '<span class="cl-row-date">' + date + '</span>'
+        +   '<span class="cl-row-date">' + esc(date) + '</span>'
         +   '<span class="cl-row-summary">' + esc(summary) + '</span>'
         + '</a>';
     }).join('');
@@ -86,7 +99,7 @@
         + '<article class="release">'
         +   '<aside class="release-tag">'
         +     '<span class="cl-version">' + esc(title) + '</span>'
-        +     '<time class="cl-date">' + date + '</time>'
+        +     '<time class="cl-date">' + esc(date) + '</time>'
         +     latest
         +   '</aside>'
         +   '<div class="release-body">' + body + '</div>'

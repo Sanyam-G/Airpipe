@@ -5,10 +5,11 @@ import (
 	"io/fs"
 )
 
-// The pages, scripts, styles and icons are embedded by extension, so that
-// static/test (the node tests for the scripts) stays out of the binary.
+// The pages, scripts, styles, icons and fonts are embedded by name, so that
+// static/test (the node tests for the scripts) and the record of vendored
+// files stay out of the binary.
 //
-//go:embed static/*.html static/*.js static/*.css static/*.sh static/*.png static/*.ico static/*.svg
+//go:embed static/*.html static/*.js static/*.css static/*.sh static/*.png static/*.ico static/*.svg static/fonts
 var staticFiles embed.FS
 
 // StaticFS returns the embedded flow pages and assets rooted at static/.

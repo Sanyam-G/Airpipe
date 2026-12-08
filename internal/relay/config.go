@@ -35,6 +35,9 @@ type Config struct {
 	// "https://relay.example.com". When empty it is taken from each request
 	// and used only if it passes a strict check.
 	PublicURL string
+	// CSP is how the content security policy of the pages is sent:
+	// CSPEnforce (the default), CSPReportOnly or CSPOff.
+	CSP string
 
 	// An upload is ended when fewer than UploadMinBytes arrive in an
 	// UploadWindow, when nothing arrives for UploadIdleTimeout, or when it
@@ -90,6 +93,7 @@ func LoadConfig() Config {
 		PublicURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("AIRPIPE_PUBLIC_URL")), "/"),
 		UploadMaxDuration: getenvDuration("AIRPIPE_UPLOAD_MAX_DURATION", defaultUploadMaxDuration),
 		UploadWindow:      getenvDuration("AIRPIPE_UPLOAD_WINDOW", defaultUploadWindow),
+		CSP:               cspMode(os.Getenv("AIRPIPE_CSP")),
 	}
 	// Only needed for pages served from a different domain; same-origin is always allowed.
 	raw := strings.TrimSpace(os.Getenv("AIRPIPE_ALLOWED_ORIGINS"))
@@ -157,4 +161,16 @@ func getenvDuration(key string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+// cspMode reads AIRPIPE_CSP: "report-only" sends the policy without
+// enforcing it, "off" sends none, anything else enforces it.
+func cspMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "report-only", "report":
+		return CSPReportOnly
+	case "off", "none", "false", "0":
+		return CSPOff
+	}
+	return CSPEnforce
 }

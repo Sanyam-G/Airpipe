@@ -171,17 +171,26 @@ func TestBrowserVectors(t *testing.T) {
 	}
 }
 
-// Every file directly in static/ is embedded, and static/test is not.
+// Every file in static/ is embedded, except static/test and the record of
+// vendored files.
 func TestStaticFilesEmbedded(t *testing.T) {
-	onDisk, err := os.ReadDir("static")
+	var want []string
+	err := filepath.WalkDir("static", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(strings.TrimPrefix(path, "static"+string(filepath.Separator)))
+		switch {
+		case d.IsDir() && rel == "test":
+			return filepath.SkipDir
+		case d.IsDir(), strings.HasPrefix(d.Name(), "."), rel == "VENDORED.json":
+			return nil
+		}
+		want = append(want, rel)
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	var want []string
-	for _, e := range onDisk {
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			want = append(want, e.Name())
-		}
 	}
 	var got []string
 	err = fs.WalkDir(StaticFS(), ".", func(path string, d fs.DirEntry, err error) error {

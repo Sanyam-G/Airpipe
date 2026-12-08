@@ -16,10 +16,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20261208b">
+<link rel="stylesheet" href="/static/style.css?v=20261208c">
 </head>
 <body>
 
@@ -66,20 +63,20 @@
     <p class="block-sub">Tell your receiver. They type it at <code id="phrase-domain">airpipe.sanyamgarg.com</code>, scan the QR, or run <code>airpipe download &lt;passphrase&gt;</code>.</p>
 
     <div class="phrase-display">
-      <div class="phrase-words" id="phrase-display" onclick="copyPhrase()">MAPLE RIVER COMET PILOT 42</div>
+      <div class="phrase-words" id="phrase-display">MAPLE RIVER COMET PILOT 42</div>
       <div class="phrase-hint" id="phrase-hint">tap to copy · expires 10 min</div>
     </div>
 
     <div class="qr-wrap" id="qr"></div>
 
-    <div class="code-block" onclick="copyURL()">
+    <div class="code-block" id="share-box">
       <code id="share-url">-</code>
       <span class="copied" id="copy-badge">copied</span>
     </div>
   </section>
 
   <section id="error" class="block hidden">
-    <h2 style="color:var(--accent)">Error</h2>
+    <h2 class="accent">Error</h2>
     <div class="filename message" id="errmsg">-</div>
   </section>
 
@@ -171,6 +168,8 @@ function copyURL(){
 function copyPhrase(){
   navigator.clipboard.writeText(currentPhrase);
 }
+document.getElementById('phrase-display').addEventListener('click',copyPhrase);
+document.getElementById('share-box').addEventListener('click',copyURL);
 
 function generatePassphrase(){
   const words=[];

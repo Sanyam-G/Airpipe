@@ -128,7 +128,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /room/{token}", s.rateLimit(s.handleRoomStatus))
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
-	return mux
+	return noSniff(mux)
 }
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +384,7 @@ func (s *Server) handleDownloadPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Always serve the page. It probes /raw first; if 404, it falls back to
 	// joining the live WS room for passphrase-derived P2P pairing.
-	writeStatic(w, "download.html")
+	s.servePage(w, r, "static/download.html")
 }
 
 func (s *Server) handleRawDownload(w http.ResponseWriter, r *http.Request) {
@@ -419,11 +419,11 @@ func (s *Server) handleUploadPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing token", http.StatusBadRequest)
 		return
 	}
-	writeStatic(w, "sender.html")
+	s.servePage(w, r, "static/sender.html")
 }
 
 func (s *Server) handleLiveSendPage(w http.ResponseWriter, r *http.Request) {
-	writeStatic(w, "live-send.html")
+	s.servePage(w, r, "static/live-send.html")
 }
 
 func (s *Server) handleLandingPage(w http.ResponseWriter, r *http.Request) {
@@ -432,18 +432,18 @@ func (s *Server) handleLandingPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.MinimalUI {
-		writeStatic(w, "send.html")
+		s.servePage(w, r, "static/send.html")
 		return
 	}
-	writeFromFS(w, web.FS(), "index.html")
+	s.servePage(w, r, "site/index.html")
 }
 
 func (s *Server) handleDevelopmentPage(w http.ResponseWriter, r *http.Request) {
-	writeFromFS(w, web.FS(), "development.html")
+	s.servePage(w, r, "site/development.html")
 }
 
 func (s *Server) handleSendPage(w http.ResponseWriter, r *http.Request) {
-	writeStatic(w, "send.html")
+	s.servePage(w, r, "static/send.html")
 }
 
 func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
@@ -560,18 +560,4 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(body)
-}
-
-func writeStatic(w http.ResponseWriter, name string) {
-	writeFromFS(w, StaticFS(), name)
-}
-
-func writeFromFS(w http.ResponseWriter, fsys fs.FS, name string) {
-	content, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		http.Error(w, "page not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(content)
 }

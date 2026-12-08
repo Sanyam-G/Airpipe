@@ -1,0 +1,53 @@
+{
+  "comment": "Files in this folder that come from other projects. TestVendoredScriptsMatchTheirRecord in internal/relay checks each sha256. This file is not served.",
+  "files": [
+    {
+      "file": "nacl-fast.min.js",
+      "project": "TweetNaCl.js",
+      "version": "1.0.3",
+      "source": "https://www.npmjs.com/package/tweetnacl/v/1.0.3 (nacl-fast.min.js, byte for byte)",
+      "license": "Unlicense",
+      "sha256": "3ec535c004aeeb225785d8e93fb33bf99f52e399bd7dfc01969b5629baea5131"
+    },
+    {
+      "file": "qrcode.min.js",
+      "project": "qrcode-generator (Kazuhiko Arase)",
+      "version": "not recorded when the file was added; minified",
+      "source": "https://github.com/kazuhikoarase/qrcode-generator",
+      "license": "MIT",
+      "sha256": "164fc2c1c9eaf0a03aa8dfdb855e82e41a5c6922fbad8bb3238116207e26bef7"
+    },
+    {
+      "file": "fonts/inter-latin.woff2",
+      "project": "Inter",
+      "version": "Google Fonts v20, variable weight 400 to 800, latin",
+      "source": "Google Fonts css2 API (latin and latin-ext subsets of the variable font), file s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7W0Q5nw.woff2",
+      "license": "SIL Open Font License 1.1 (fonts/Inter-LICENSE.txt)",
+      "sha256": "c940764593d0fe5d596be327ca7558855e018039fb78509aa21921fd3644c3e4"
+    },
+    {
+      "file": "fonts/inter-latin-ext.woff2",
+      "project": "Inter",
+      "version": "Google Fonts v20, variable weight 400 to 800, latin-ext",
+      "source": "Google Fonts css2 API (latin and latin-ext subsets of the variable font), file s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa25L7W0Q5n-wU.woff2",
+      "license": "SIL Open Font License 1.1 (fonts/Inter-LICENSE.txt)",
+      "sha256": "a28eb6d3ccb534ae0c94ca999371df024aab60b08c3c8a5720ee9e32fa0faaa2"
+    },
+    {
+      "file": "fonts/jetbrains-mono-latin.woff2",
+      "project": "JetBrains Mono",
+      "version": "Google Fonts v24, variable weight 400 to 700, latin",
+      "source": "Google Fonts css2 API (latin and latin-ext subsets of the variable font), file s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwgknk-4.woff2",
+      "license": "SIL Open Font License 1.1 (fonts/JetBrainsMono-LICENSE.txt)",
+      "sha256": "2c32b9b3ee358c119e210f6f5195f9bd34894d78a785ff2e95d60e718e400af4"
+    },
+    {
+      "file": "fonts/jetbrains-mono-latin-ext.woff2",
+      "project": "JetBrains Mono",
+      "version": "Google Fonts v24, variable weight 400 to 700, latin-ext",
+      "source": "Google Fonts css2 API (latin and latin-ext subsets of the variable font), file s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPx7cwgknk-6nFg.woff2",
+      "license": "SIL Open Font License 1.1 (fonts/JetBrainsMono-LICENSE.txt)",
+      "sha256": "9c38cb2d0d2d93c1ee6e21fa78db76f13ea7e15e15cc64214c7ca89b6aaa35c4"
+    }
+  ]
+}

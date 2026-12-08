@@ -7,10 +7,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20261208b">
+<link rel="stylesheet" href="/static/style.css?v=20261208c">
 </head>
 <body>
 
@@ -54,7 +51,7 @@
     <div class="transport" id="transport"></div>
     <div class="filename" id="recv-filename">-</div>
     <div class="size-info" id="recv-size"></div>
-    <p class="block-sub" id="recv-session-hint" style="opacity:0.72;font-size:0.88rem"></p>
+    <p class="block-sub fine" id="recv-session-hint"></p>
     <div class="progress-wrap">
       <div class="progress-bar"><div class="progress-fill" id="live-progress"></div></div>
       <div class="progress-text" id="live-ptext">0%</div>
@@ -64,18 +61,18 @@
 
   <section id="ready-more" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 style="color:var(--accent)">Batch complete</h2>
+    <h2 class="accent">Batch complete</h2>
     <div class="transport" id="paused-transport"></div>
     <div class="filename" id="paused-name">-</div>
     <div class="size-info" id="paused-size"></div>
-    <p class="block-sub" id="paused-total-session" style="opacity:0.75;font-size:0.88rem"></p>
+    <p class="block-sub fine" id="paused-total-session"></p>
     <p class="block-sub">Stay on this page to receive another batch from the sender.</p>
     <div class="dots"><span></span><span></span><span></span></div>
   </section>
 
   <section id="complete" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 style="color:var(--accent)">Session ended</h2>
+    <h2 class="accent">Session ended</h2>
     <div class="transport" id="done-transport"></div>
     <div class="filename" id="fname">-</div>
     <div class="size-info" id="file-size">-</div>
@@ -86,7 +83,7 @@
   </section>
 
   <section id="notfound" class="block hidden">
-    <h2 style="color:var(--accent)">No transfer found</h2>
+    <h2 class="accent">No transfer found</h2>
     <p class="block-sub">Nothing is stored under this passphrase and no sender is waiting with it. The likely causes:</p>
     <ul class="cause-list">
       <li id="nf-expiry">It expired. Stored files last 10 minutes.</li>
@@ -99,11 +96,11 @@
       <button id="pp-go" class="recv-go" aria-label="look up">↵</button>
     </div>
     <div id="pp-err" class="recv-err"></div>
-    <p class="block-sub muted" id="nf-recheck" style="margin-top:22px">Checking again every few seconds, in case the sender starts late.</p>
+    <p class="block-sub muted spaced" id="nf-recheck">Checking again every few seconds, in case the sender starts late.</p>
   </section>
 
   <section id="error" class="block hidden">
-    <h2 style="color:var(--accent)" id="err-title">Something went wrong</h2>
+    <h2 class="accent" id="err-title">Something went wrong</h2>
     <div class="filename message" id="errmsg">-</div>
     <p class="block-sub" id="err-sub"></p>
   </section>
