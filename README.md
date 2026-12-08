@@ -45,6 +45,8 @@ Point the CLI at your relay with `export AIRPIPE_RELAY=https://your-server.examp
 | `AIRPIPE_MINIMAL_UI` | off | Serve just the send/receive page at `/` instead of the full site. |
 | `AIRPIPE_PUBLIC_STATS` | off | Expose `/metrics` and live stats in `/health` publicly. |
 | `AIRPIPE_TRUST_PROXY_HEADERS` | off | Rate-limit by `Cf-Connecting-Ip` / `X-Forwarded-For`. Set only behind a proxy that strips client-sent copies; required behind a tunnel, or every visitor shares one limit. |
+| `AIRPIPE_CLIENT_IP_HEADER` | unset | Name of the one header your proxy sets to the client's address, for example `Cf-Connecting-Ip`. When set it is the only header read (its last element, if it is a list). A value that is not an address is ignored. |
+| `AIRPIPE_PUBLIC_URL` | from the request | The address people reach the relay at, as `https://host[:port]`. Used in `/install.sh`, `robots.txt` and `sitemap.xml`. Without it the request's scheme and Host are used, and only when they are a plain `http(s)://host[:port]`. |
 
 `/health` (JSON) always reports the relay's limits, which the web UI reads, and its protocol version, which the CLI checks before each transfer. Uptime, active-file counts, and Prometheus `/metrics` stay private unless you set `AIRPIPE_PUBLIC_STATS`.
 

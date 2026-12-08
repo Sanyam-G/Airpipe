@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -12,19 +13,26 @@ import (
 	"golang.org/x/time/rate"
 )
 
+// maxLimiterClients bounds the limiter's memory: past it the entries added
+// first are dropped.
+const maxLimiterClients = 100_000
+
 type ipLimiter struct {
-	mu       sync.Mutex
-	clients  map[string]*rate.Limiter
-	perMin   int
-	cleanup  time.Time
-	perIPTTL time.Duration
+	mu         sync.Mutex
+	clients    map[string]*rate.Limiter
+	order      []string // keys in the order they were added
+	maxClients int
+	perMin     int
+	cleanup    time.Time
+	perIPTTL   time.Duration
 }
 
 func newIPLimiter(perMin int) *ipLimiter {
 	return &ipLimiter{
-		clients:  make(map[string]*rate.Limiter),
-		perMin:   perMin,
-		perIPTTL: 10 * time.Minute,
+		clients:    make(map[string]*rate.Limiter),
+		maxClients: maxLimiterClients,
+		perMin:     perMin,
+		perIPTTL:   10 * time.Minute,
 	}
 }
 
@@ -33,35 +41,85 @@ func (il *ipLimiter) allow(ip string) bool {
 	defer il.mu.Unlock()
 	if time.Since(il.cleanup) > il.perIPTTL {
 		il.clients = make(map[string]*rate.Limiter)
+		il.order = nil
 		il.cleanup = time.Now()
 	}
 	lim, ok := il.clients[ip]
 	if !ok {
+		if len(il.clients) >= il.maxClients {
+			// Drop the oldest tenth in one go so this is not done per request.
+			drop := max(il.maxClients/10, 1)
+			for _, old := range il.order[:drop] {
+				delete(il.clients, old)
+			}
+			il.order = append([]string(nil), il.order[drop:]...)
+		}
 		lim = rate.NewLimiter(rate.Limit(float64(il.perMin)/60.0), il.perMin)
 		il.clients[ip] = lim
+		il.order = append(il.order, ip)
 	}
 	return lim.Allow()
 }
 
-// clientIP trusts forwarding headers only when the operator says a proxy sets
-// them; otherwise any client could spoof its way past the per-IP rate limit.
+// clientIP is the key for the rate limiter and the owner of stored uploads.
+// A forwarding header is read only when the operator says a proxy sets it;
+// otherwise any client could name its own address. A value that is not an
+// address is ignored. An IPv6 address counts as its /64, the block one
+// customer usually holds, so one customer is one bucket.
 func (s *Server) clientIP(r *http.Request) string {
-	if s.cfg.TrustProxyHeaders {
-		if v := r.Header.Get("Cf-Connecting-Ip"); v != "" {
-			return v
-		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			if i := strings.Index(v, ","); i != -1 {
-				return strings.TrimSpace(v[:i])
-			}
-			return strings.TrimSpace(v)
+	for _, candidate := range s.forwardedCandidates(r) {
+		if key, ok := addressKey(candidate); ok {
+			return key
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if key, ok := addressKey(host); ok {
+		return key
 	}
 	return host
+}
+
+// forwardedCandidates returns the header values that may hold the client's
+// address, most trusted first.
+func (s *Server) forwardedCandidates(r *http.Request) []string {
+	if name := s.cfg.ClientIPHeader; name != "" {
+		// The last element is the one the nearest proxy added; anything
+		// before it may have been sent by the client.
+		parts := strings.Split(r.Header.Get(name), ",")
+		return []string{parts[len(parts)-1]}
+	}
+	if !s.cfg.TrustProxyHeaders {
+		return nil
+	}
+	var out []string
+	if v := r.Header.Get("Cf-Connecting-Ip"); v != "" {
+		out = append(out, v)
+	}
+	if v := r.Header.Get("X-Forwarded-For"); v != "" {
+		out = append(out, strings.Split(v, ",")[0])
+	}
+	return out
+}
+
+// addressKey parses one address and returns its limiter key: an IPv4 address
+// as is, an IPv6 address masked to its /64.
+func addressKey(raw string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is6() {
+		prefix, err := addr.Prefix(64)
+		if err != nil {
+			return "", false
+		}
+		addr = prefix.Addr()
+	}
+	return addr.String(), true
 }
 
 func (s *Server) rateLimit(next http.HandlerFunc) http.HandlerFunc {

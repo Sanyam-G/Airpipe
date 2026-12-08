@@ -10,7 +10,9 @@ case "$ARCH" in
     *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-RELAY="__RELAY_URL__"
+# The relay fills in its own address here, and only when that address is a
+# plain http(s)://host[:port]. Empty means: skip the relay step below.
+RELAY='__RELAY_URL__'
 URL="https://github.com/Sanyam-G/Airpipe/releases/latest/download/airpipe-${OS}-${ARCH}"
 
 echo "Downloading airpipe for ${OS}-${ARCH}..."
@@ -32,7 +34,7 @@ fi
 
 echo "Done! Run: airpipe send <file>"
 
-if [ "$RELAY" != "https://airpipe.sanyamgarg.com" ] && [ "$RELAY" != "__RELAY_URL__" ]; then
+if [ -n "$RELAY" ] && [ "$RELAY" != "https://airpipe.sanyamgarg.com" ] && [ "$RELAY" != "__RELAY_URL__" ]; then
     case "$SHELL" in
         */zsh)  RC="$HOME/.zshrc" ;;
         */bash) RC="$HOME/.bashrc" ;;

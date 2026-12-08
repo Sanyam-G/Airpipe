@@ -27,6 +27,14 @@ type Config struct {
 	// TrustProxyHeaders enables Cf-Connecting-Ip / X-Forwarded-For for rate
 	// limiting. Only set it when a proxy in front strips client-sent copies.
 	TrustProxyHeaders bool
+	// ClientIPHeader names the one header the proxy in front sets to the
+	// client's address (for example "Cf-Connecting-Ip"). When set it is the
+	// only header read.
+	ClientIPHeader string
+	// PublicURL is the address people reach this relay at, such as
+	// "https://relay.example.com". When empty it is taken from each request
+	// and used only if it passes a strict check.
+	PublicURL string
 
 	// An upload is ended when fewer than UploadMinBytes arrive in an
 	// UploadWindow, when nothing arrives for UploadIdleTimeout, or when it
@@ -78,6 +86,8 @@ func LoadConfig() Config {
 		MinimalUI:         getenvBool("AIRPIPE_MINIMAL_UI"),
 		PublicStats:       getenvBool("AIRPIPE_PUBLIC_STATS"),
 		TrustProxyHeaders: getenvBool("AIRPIPE_TRUST_PROXY_HEADERS"),
+		ClientIPHeader:    strings.TrimSpace(os.Getenv("AIRPIPE_CLIENT_IP_HEADER")),
+		PublicURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("AIRPIPE_PUBLIC_URL")), "/"),
 		UploadMaxDuration: getenvDuration("AIRPIPE_UPLOAD_MAX_DURATION", defaultUploadMaxDuration),
 		UploadWindow:      getenvDuration("AIRPIPE_UPLOAD_WINDOW", defaultUploadWindow),
 	}

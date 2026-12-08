@@ -84,6 +84,9 @@ func New(parent context.Context, cfg Config, log *slog.Logger, version string) (
 		refusedByReason: make(map[string]int64),
 	}
 	s.upgrader = websocket.Upgrader{CheckOrigin: originChecker(cfg, log)}
+	if cfg.PublicURL != "" && !validBaseURL(cfg.PublicURL) {
+		log.Warn("AIRPIPE_PUBLIC_URL is not http(s)://host[:port]; the install script and the sitemap are served without an address", "value", cfg.PublicURL)
+	}
 	return s, nil
 }
 
@@ -449,35 +452,79 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	out := strings.Replace(string(content), "__RELAY_URL__", baseURL(r), 1)
+	// The address goes into a shell script that people pipe into sh. It is
+	// written only when it passed the check in baseURL; otherwise the script
+	// is served with an empty value and skips its relay step.
+	base, _ := s.baseURL(r)
+	out := strings.Replace(string(content), "__RELAY_URL__", base, 1)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// The script differs per relay address: a shared cache must not hand one
+	// visitor's copy to another.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Write([]byte(out))
 }
 
-// baseURL is the address the client used to reach this relay.
-func baseURL(r *http.Request) string {
+var (
+	validHostPort = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+	validIPv6Host = regexp.MustCompile(`^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$`)
+)
+
+// validBaseURL reports whether raw is "http://host[:port]" or
+// "https://host[:port]" with nothing else: no path, no user, no character
+// that means anything to a shell or to HTML.
+func validBaseURL(raw string) bool {
+	scheme, host, found := strings.Cut(raw, "://")
+	if !found || (scheme != "http" && scheme != "https") {
+		return false
+	}
+	return validHostPort.MatchString(host) || validIPv6Host.MatchString(host)
+}
+
+// baseURL is the address people reach this relay at: AIRPIPE_PUBLIC_URL when
+// set, otherwise what the request says. The request's scheme and Host header
+// are chosen by whoever sends the request, so they are used only when they
+// pass validBaseURL; ok is false, and the string empty, when they do not.
+func (s *Server) baseURL(r *http.Request) (base string, ok bool) {
+	if s.cfg.PublicURL != "" {
+		// Set and not usable: say nothing, and never fall back to what the
+		// request claims. New logs the mistake once at start.
+		if !validBaseURL(s.cfg.PublicURL) {
+			return "", false
+		}
+		return s.cfg.PublicURL, true
+	}
 	scheme := r.Header.Get("X-Forwarded-Proto")
 	if scheme == "" {
+		scheme = "http"
 		if r.TLS != nil {
 			scheme = "https"
-		} else {
-			scheme = "http"
 		}
 	}
-	return scheme + "://" + r.Host
+	base = scheme + "://" + r.Host
+	if !validBaseURL(base) {
+		return "", false
+	}
+	return base, true
 }
 
 func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write([]byte("User-agent: *\nAllow: /\n\nSitemap: " + baseURL(r) + "/sitemap.xml\n"))
+	body := "User-agent: *\nAllow: /\n"
+	if base, ok := s.baseURL(r); ok {
+		body += "\nSitemap: " + base + "/sitemap.xml\n"
+	}
+	w.Write([]byte(body))
 }
 
 func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
-	base := html.EscapeString(baseURL(r))
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n"))
-	for _, p := range []string{"/", "/send", "/live", "/development"} {
-		w.Write([]byte("  <url><loc>" + base + p + "</loc></url>\n"))
+	// A sitemap needs absolute addresses; without a usable one it is empty.
+	if base, ok := s.baseURL(r); ok {
+		base = html.EscapeString(base)
+		for _, p := range []string{"/", "/send", "/live", "/development"} {
+			w.Write([]byte("  <url><loc>" + base + p + "</loc></url>\n"))
+		}
 	}
 	w.Write([]byte("</urlset>\n"))
 }
