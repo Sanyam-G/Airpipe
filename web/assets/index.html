@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirPipe - peer-to-peer encrypted file transfer</title>
-<meta name="description" content="Encrypted file transfer, peer-to-peer in the browser or terminal. Self-hostable.">
+<title>AirPipe | Send files and text between devices</title>
+<meta name="description" content="Send files and text between devices with a QR code or passphrase. End-to-end encrypted in your browser or terminal.">
 <meta property="og:title" content="AirPipe">
-<meta property="og:description" content="Encrypted file transfer, peer-to-peer in the browser or terminal. Self-hostable.">
+<meta property="og:description" content="Send files and text between devices with a QR code or passphrase. End-to-end encrypted in your browser or terminal.">
 <meta property="og:url" content="https://airpipe.sanyamgarg.com">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://airpipe.sanyamgarg.com/site/og.png">
@@ -17,7 +17,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="stylesheet" href="/site/landing.css?v=20261208a">
+<link rel="stylesheet" href="/site/landing.css?v=20261218b">
 </head>
 <body class="page-home">
 
@@ -34,65 +34,46 @@
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
         <span id="gh-stars" class="gh-stars">—</span>
       </a>
-      <a class="nav-cta" href="/live">Send a file</a>
+      <a class="nav-link" href="#how">How it works</a>
     </div>
   </nav>
 
   <main class="home">
 
     <section class="hero">
-      <p class="eyebrow">END-TO-END ENCRYPTED FILE TRANSFER</p>
-      <h1 class="hero-h">Any two devices.<br><span class="accent">One passphrase.</span></h1>
-
       <div class="hero-grid">
-        <div class="hero-side">
-          <p class="hero-sub">Files encrypt before they leave your machine and stream peer-to-peer. The relay pairs the two ends and never sees anything but ciphertext. Terminal or browser, either side.</p>
-          <div class="hero-cta">
-            <a class="btn-primary" href="/live">Send a file →</a>
-            <a class="btn-secondary" href="/send">Leave it in the mailbox</a>
+        <div class="intro">
+          <p class="eyebrow">END-TO-END ENCRYPTED</p>
+          <h1 class="hero-h">Any two devices.<br><span class="accent">One passphrase.</span></h1>
+          <p class="hero-sub">Send files or text from one device to another. Open AirPipe on both, or scan the QR code with your phone. No account or app needed.</p>
+        </div>
+        <div class="transfer">
+          <h2>Send now</h2>
+          <p>Pick what to share, then keep this tab open.</p>
+          <div class="choices">
+            <a href="/live"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21h14V8l-5-5H5z M14 3v6h5 M9 13h6 M9 17h4"/></svg>Send files</a>
+            <a href="/live?type=text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h16v3 M12 5v14 M8 19h8"/></svg>Send text</a>
           </div>
-          <div class="recv-mini">
-            <span class="l-name">RECEIVE · GOT A PASSPHRASE?</span>
+          <a class="later" href="/send">Can't stay online? <strong>Leave an encrypted copy <span id="expiry"></span>→</strong></a>
+          <div class="receive">
+            <h2><label for="pp-input">Receive</label></h2>
+            <p id="pp-help">Enter the passphrase from the other device.</p>
             <div class="recv-line">
-              <input id="pp-input" class="recv-input" type="text" placeholder="MAPLE RIVER COMET PILOT 42" autocomplete="off" spellcheck="false" aria-label="passphrase">
-              <button id="pp-go" class="recv-go">↵</button>
+              <input id="pp-input" type="text" placeholder="Maple river comet pilot 42" autocomplete="off" spellcheck="false" aria-describedby="pp-help pp-err">
+              <button id="pp-go" type="button">Connect</button>
             </div>
-            <div id="pp-err" class="recv-err"></div>
-          </div>
-          <div class="hero-meta">
-            <span class="status" id="relay-status"><span class="dot"></span><span class="status-text">RELAY ONLINE</span></span>
-            <span><span class="meta-k">VERSION</span> <span id="relay-version">-</span></span>
-            <span><span class="meta-k">LICENSE</span> MIT</span>
-            <span><span class="meta-k">SOURCE</span> <a href="https://github.com/Sanyam-G/Airpipe" target="_blank" rel="noopener">Sanyam-G/Airpipe</a></span>
+            <div id="pp-err" role="alert"></div>
           </div>
         </div>
-
-        <figure class="hero-fig"><picture><source media="(max-width: 600px)" srcset="/site/airpipe-flow-tall.svg" width="400" height="830"><img src="/site/airpipe-flow.svg" width="940" height="340" alt="The sender runs airpipe send and the receiver types the passphrase. Both swap an encrypted offer and answer through the relay, then the file streams directly over WebRTC, encrypted end to end. The relay never gets the key; if direct fails, it forwards ciphertext only."></picture></figure>
       </div>
     </section>
-
-    <section class="how">
-      <div class="how-cell">
-        <span class="how-n">01</span>
-        <div class="how-txt">
-          <h3>Encrypt</h3>
-          <p>NaCl secretbox, in your browser or the CLI. The key is derived on each device from the passphrase, or carried in the URL fragment, which browsers never send to the server.</p>
-        </div>
+    <section class="guide" id="how">
+      <div class="guide-title">
+        <h2>How it works</h2>
+        <span class="status" id="relay-status"><span class="dot"></span><span class="status-text">CHECKING RELAY</span></span>
       </div>
-      <div class="how-cell">
-        <span class="how-n">02</span>
-        <div class="how-txt">
-          <h3>Pair</h3>
-          <p>Scan the QR in the terminal, type four words on this page, or open the link. Both ends derive the same key independently.</p>
-        </div>
-      </div>
-      <div class="how-cell">
-        <span class="how-n">03</span>
-        <div class="how-txt">
-          <h3>Stream</h3>
-          <p>WebRTC punches through NAT and streams device to device. If a firewall blocks it, chunks fall back through the relay, still ciphertext.</p>
-        </div>
-      </div>
+      <p>AirPipe encrypts your transfer on your device. Both devices try to connect directly. If they can’t, a relay passes the encrypted data between them. Only share the passphrase or link with the person you want to receive it.</p>
+      <figure class="hero-fig"><picture><source media="(max-width: 600px)" srcset="/site/airpipe-flow-tall.svg" width="400" height="830"><img src="/site/airpipe-flow.svg" width="940" height="340" alt="The sender runs airpipe send and the receiver types the passphrase. Both swap an encrypted offer and answer through the relay, then the file streams directly over WebRTC, encrypted end to end. The relay never gets the key; if direct fails, it forwards ciphertext only."></picture></figure>
     </section>
 
     <section class="selfhost">
@@ -110,25 +91,6 @@
       </div>
     </section>
 
-    <section class="split">
-      <div class="split-col">
-        <h2 class="section-label">Roadmap</h2>
-        <ul class="rm-line">
-          <li><span class="rm-status next">next</span>Receiver-side accept prompt</li>
-          <li><span class="rm-status next">next</span>Resume interrupted transfers</li>
-          <li><span class="rm-status soon">soon</span>TURN relay for tricky networks</li>
-          <li><span class="rm-status later">later</span>LAN device auto-discovery</li>
-          <li><span class="rm-status later">later</span>Multi-relay federation</li>
-        </ul>
-        <p class="section-foot"><a href="/development#roadmap">Full roadmap →</a></p>
-      </div>
-      <div class="split-col">
-        <h2 class="section-label">Recent releases</h2>
-        <div id="cl-list" class="cl-line" data-limit="4">Loading…</div>
-        <p class="section-foot"><a href="/development#changelog">Full changelog →</a></p>
-      </div>
-    </section>
-
   </main>
 
   <footer>
@@ -143,6 +105,6 @@
     <div class="footer-word" aria-hidden="true">AIRPIPE</div>
   </footer>
 
-  <script src="/site/app.js?v=20261208a" defer></script>
+  <script src="/site/app.js?v=20261218b" defer></script>
 </body>
 </html>

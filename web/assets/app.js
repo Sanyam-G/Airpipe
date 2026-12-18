@@ -138,7 +138,7 @@
   const wrap = document.getElementById('relay-status');
   if (!wrap) return;
   const text = wrap.querySelector('.status-text');
-  const ver = document.getElementById('relay-version');
+  const expiry = document.getElementById('expiry');
   function setOnline() {
     wrap.classList.remove('err');
     if (text) text.textContent = 'RELAY ONLINE';
@@ -155,7 +155,9 @@
         return r.json();
       })
       .then(function (h) {
-        if (h && ver && h.version) ver.textContent = h.version;
+        if (h && expiry && h.expiry_seconds >= 60) {
+          expiry.textContent = 'for ' + Math.floor(h.expiry_seconds / 60) + ' min ';
+        }
       })
       .catch(function () { setOffline(); });
   }
@@ -214,13 +216,27 @@
   }
   async function submit() {
     err.textContent = '';
-    const p = norm(input.value);
+    let p = norm(input.value);
+    const shape = /^([A-Z]+ ){4,}[0-9]{2}$/;
+    const repaired = p.replace(/[\s,_-]+/g, ' ').trim();
+    if (!shape.test(p) && shape.test(repaired)) p = repaired;
     if (!p || p.length < 5) { err.textContent = 'enter the passphrase'; return; }
     if (!crypto || !crypto.subtle) {
       err.textContent = 'browser missing crypto.subtle (needs HTTPS or localhost)';
       return;
     }
-    const s = await deriveSecrets(p);
+    if (go.disabled) return;
+    go.disabled = true;
+    go.textContent = 'Connecting…';
+    let s;
+    try {
+      s = await deriveSecrets(p);
+    } catch {
+      go.disabled = false;
+      go.textContent = 'Connect';
+      err.textContent = 'Could not open this passphrase. Try again in a secure browser tab.';
+      return;
+    }
     try {
       const room = await fetch('/room/' + s.receiveToken);
       if (room.ok && (await room.json()).waiting) {

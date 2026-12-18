@@ -147,3 +147,8 @@ test('a release name, tag or address from the API is escaped in both layouts', a
   const compact = await releases([hostile], true);
   assert.ok(compact.includes('href="https://github.com/Sanyam-G/Airpipe/releases"'), compact);
 });
+
+test('pasted dashed codes work just like the same four words and digits', async () => {
+  const normalized = await landing(false).submit('MAPLE RIVER COMET PILOT 42');
+  assert.equal(await landing(false).submit('maple-river-comet-pilot-42'), normalized);
+});
