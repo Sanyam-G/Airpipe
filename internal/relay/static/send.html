@@ -16,7 +16,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="stylesheet" href="/static/style.css?v=20261208c">
+<link rel="stylesheet" href="/static/style.css?v=20261218a">
 </head>
 <body>
 
@@ -30,14 +30,25 @@
 <main class="grid single">
 
   <section id="select" class="block">
-    <h2>Send files</h2>
-    <p class="block-sub" id="select-sub">Encryption happens in your browser. The relay holds the ciphertext for 10 minutes; the receiver decrypts locally with the passphrase.</p>
-    <div class="drop-zone" id="dropzone">
+    <h2>Leave a copy for later</h2>
+    <p class="block-sub" id="select-sub">You can close this tab after uploading. Share the link or passphrase within 10 minutes.</p>
+    <div class="text-tabs" role="group" aria-label="What to send">
+      <button type="button" class="cta" id="choose-file" aria-pressed="true">File</button>
+      <button type="button" class="cta" id="choose-text" aria-pressed="false">Text</button>
+    </div>
+    <div class="drop-zone" id="dropzone" role="button" tabindex="0">
       <div class="drop-icon">+</div>
-      <div class="drop-label">tap to select or <strong>drop files</strong></div>
-      <div class="drop-hint" id="drop-hint">any type · up to 500 mb · multiple files = one mailbox bundle</div>
+      <div class="drop-label"><strong>Choose files</strong> or drop them here</div>
+      <div class="drop-hint" id="drop-hint">up to 500 MB in total</div>
     </div>
     <input type="file" id="fileinput" multiple>
+    <div class="text-compose hidden" id="text-compose">
+      <label for="text-input">Your message · up to 1 MiB</label>
+      <textarea id="text-input" rows="6" autocomplete="off" spellcheck="false" placeholder="Type or paste a note, link, or snippet"></textarea>
+      <div id="text-error" role="alert"></div>
+      <button type="button" class="cta cta-primary" id="text-send">Create encrypted link</button>
+    </div>
+
   </section>
 
   <section id="encrypting" class="block hidden">
@@ -60,7 +71,7 @@
 
   <section id="done" class="block hidden">
     <h2>Share this passphrase</h2>
-    <p class="block-sub">Tell your receiver. They type it at <code id="phrase-domain">airpipe.sanyamgarg.com</code>, scan the QR, or run <code>airpipe download &lt;passphrase&gt;</code>.</p>
+    <p class="block-sub">Scan the QR code or enter this passphrase at <code id="phrase-domain">airpipe.sanyamgarg.com</code>. You can close this tab once you’ve shared the link.</p>
 
     <div class="phrase-display">
       <div class="phrase-words" id="phrase-display">MAPLE RIVER COMET PILOT 42</div>
@@ -81,7 +92,7 @@
   </section>
 
   <section id="receive" class="block">
-    <h2>Receive files</h2>
+    <h2>Receive</h2>
     <p class="block-sub">Got a passphrase from a sender? Type it here.</p>
     <div class="recv-line">
       <input id="pp-input" class="recv-input" type="text" placeholder="MAPLE RIVER COMET PILOT 42" autocomplete="off" spellcheck="false" aria-label="passphrase">
@@ -102,6 +113,7 @@
 <script src="/static/qrcode.min.js"></script>
 <script src="/static/words.js"></script>
 <script src="/static/airpipe-protocol.js"></script>
+<script src="/static/compose.js"></script>
 <script src="/static/airpipe-mailbox.js"></script>
 <script>
 if(!window.isSecureContext){
@@ -116,17 +128,16 @@ const healthRead=fetch('/health').then(r=>r.json()).then(h=>{
   if(h.max_upload_bytes>0)maxUploadBytes=h.max_upload_bytes;
   const mb=h.max_upload_bytes?Math.round(h.max_upload_bytes/1048576):null;
   const mins=h.expiry_seconds?Math.round(h.expiry_seconds/60):null;
-  if(mb)document.getElementById('drop-hint').textContent='any type · up to '+mb+' mb · multiple files = one mailbox bundle';
+  if(mb)document.getElementById('drop-hint').textContent='up to '+mb+' MB in total';
   if(mins){
     document.getElementById('phrase-hint').textContent='tap to copy · expires '+mins+' min';
-    document.getElementById('select-sub').textContent='Encryption happens in your browser. The relay holds the ciphertext for '+mins+' minutes; the receiver decrypts locally with the passphrase.';
+    document.getElementById('select-sub').textContent='You can close this tab after uploading. Share the link or passphrase within '+mins+' minutes.';
   }
 }).catch(()=>{});
 
 const dropzone=document.getElementById('dropzone');
 const fileinput=document.getElementById('fileinput');
-
-dropzone.addEventListener('click',()=>fileinput.click());
+bindComposer(handleFiles);
 fileinput.addEventListener('change',(e)=>{
   const fl=e.target.files;
   if(fl&&fl.length)handleFiles(fl);

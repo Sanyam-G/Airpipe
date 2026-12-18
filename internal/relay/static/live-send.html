@@ -16,22 +16,22 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="stylesheet" href="/static/style.css?v=20261208c">
+<link rel="stylesheet" href="/static/style.css?v=20261218a">
 </head>
 <body>
 
 <header class="top-strip">
   <div class="strip-cell brand"><a href="/">AIRPIPE</a></div>
   <div class="strip-cell spacer"></div>
-  <div class="strip-cell status" id="ws-status"><span class="dot"></span>CONNECTING</div>
+  <div class="strip-cell status" id="ws-status"><span class="dot"></span>LIVE TRANSFER</div>
   <a href="https://github.com/Sanyam-G/Airpipe" target="_blank" rel="noopener" class="strip-cell port-btn">GITHUB <span class="arrow">↗</span></a>
 </header>
 
 <main class="grid single">
 
-  <section id="waiting" class="block">
+  <section id="waiting" class="block hidden">
     <h2>Share this passphrase</h2>
-    <p class="block-sub">Tell your receiver. They type it at <code id="phrase-domain">airpipe.sanyamgarg.com</code>, scan the QR, or run <code>airpipe download &lt;passphrase&gt;</code>. Both browsers pair, then you pick one or more files.</p>
+    <p class="block-sub">Keep this tab open. On the other device, scan the QR code or enter this passphrase at <code id="phrase-domain">airpipe.sanyamgarg.com</code>. The transfer starts automatically when you connect.</p>
 
     <div class="phrase-display">
       <div class="phrase-words" id="phrase-display">-</div>
@@ -46,15 +46,26 @@
     <div class="dots"><span></span><span></span><span></span></div>
   </section>
 
-  <section id="select" class="block hidden">
-    <h2>Drop file(s)</h2>
-    <p class="block-sub">It encrypts in your browser, negotiates a direct connection, and streams to the receiver. Falls back through the relay if a direct link fails. Multiple files send in one connection.</p>
-    <div class="drop-zone" id="dropzone">
+  <section id="select" class="block">
+    <h2>What are you sending?</h2>
+    <p class="block-sub">Choose files or paste text. Next, you’ll get a QR code and a passphrase for the other device.</p>
+    <div class="text-tabs" role="group" aria-label="What to send">
+      <button type="button" class="cta" id="choose-file" aria-pressed="true">File</button>
+      <button type="button" class="cta" id="choose-text" aria-pressed="false">Text</button>
+    </div>
+    <div class="drop-zone" id="dropzone" role="button" tabindex="0">
       <div class="drop-icon">+</div>
-      <div class="drop-label">tap to select or <strong>drop files</strong></div>
+      <div class="drop-label"><strong>Choose files</strong> or drop them here</div>
       <div class="drop-hint">any type · any size</div>
     </div>
     <input type="file" id="fileinput" multiple>
+    <div class="text-compose hidden" id="text-compose">
+      <label for="text-input">Your message · up to 1 MiB</label>
+      <textarea id="text-input" rows="6" autocomplete="off" spellcheck="false" placeholder="Type or paste a note, link, or snippet"></textarea>
+      <div id="text-error" role="alert"></div>
+      <button type="button" class="cta cta-primary" id="text-send">Get share link</button>
+    </div>
+
   </section>
 
   <section id="negotiating" class="block hidden">
@@ -84,7 +95,7 @@
     <div class="size-info" id="batch-done-size"></div>
     <p class="block-sub">Same secure link, send another batch whenever you’re ready.</p>
     <div class="batch-actions">
-      <button type="button" class="cta cta-primary" id="send-more-btn">Send more files</button>
+      <button type="button" class="cta cta-primary" id="send-more-btn">Send more</button>
     </div>
   </section>
 
@@ -115,6 +126,7 @@
 <script src="/static/qrcode.min.js"></script>
 <script src="/static/words.js"></script>
 <script src="/static/airpipe-protocol.js"></script>
+<script src="/static/compose.js"></script>
 <script>
 if(!window.isSecureContext){
   const w=document.createElement('div');
@@ -166,7 +178,9 @@ let keyBytes=null;
 let shareURL='';
 let ws=null;
 let pc=null, dc=null;
-let phase='waiting';
+let phase='select';
+let pendingFiles=null;
+let started=false;
 let peerJoined=false;
 let transportReady=false;
 let usingP2PMedia=false;
@@ -240,6 +254,7 @@ function attachWS(){
       showError('Connection closed during '+phase+'. Receiver may have disconnected.');
       return;
     }
+    if(phase==='waiting'){showError('Connection to relay closed. Reload to retry.');return}
     if(phase==='batch-done'){
       return;
     }
@@ -257,8 +272,7 @@ function attachWS(){
     if(msg.type===MSG_PEER_JOIN){
       if(!peerJoined){
         peerJoined=true;
-        phase='select';
-        show('select');
+        if(pendingFiles){const files=pendingFiles;pendingFiles=null;sendFiles(files)}
       }
       return;
     }
@@ -278,12 +292,12 @@ function attachWS(){
   };
 }
 
-init().catch(e=>showError(e.message||String(e)));
+
 
 const dropzone=$('dropzone');
 const fileinput=$('fileinput');
-dropzone.addEventListener('click',()=>fileinput.click());
-fileinput.addEventListener('change',(e)=>{if(e.target.files.length)sendFiles(e.target.files)});
+bindComposer(chooseFiles);
+fileinput.addEventListener('change',(e)=>{if(e.target.files.length)chooseFiles(e.target.files)});
 $('send-more-btn').addEventListener('click',()=>{
   phase='select';
   show('select');
@@ -294,8 +308,20 @@ dropzone.addEventListener('dragleave',()=>dropzone.classList.remove('dragover'))
 dropzone.addEventListener('drop',(e)=>{
   e.preventDefault();
   dropzone.classList.remove('dragover');
-  if(e.dataTransfer.files.length)sendFiles(e.dataTransfer.files);
+  if(e.dataTransfer.files.length)chooseFiles(e.dataTransfer.files);
 });
+
+function chooseFiles(fileList){
+  const files=[...fileList];
+  if(!files.length)return;
+  if(transportReady){sendFiles(files);return}
+  if(started)return;
+  started=true;
+  pendingFiles=files;
+  phase='waiting';
+  show('waiting');
+  init().catch(e=>showError(e.message||String(e)));
+}
 
 async function sendFiles(fileList){
   const files=[...fileList];

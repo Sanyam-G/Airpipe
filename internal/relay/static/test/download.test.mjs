@@ -100,6 +100,25 @@ function stored(page, entries) {
   return page.scope.encrypt(plain, keyBytes);
 }
 
+test('stored messages are previewed without downloading, invalid UTF-8 is saved', async () => {
+  for (const [bytes, valid] of [[new TextEncoder().encode('<b>hello</b>\n'), true], [new Uint8Array([255]), false]]) {
+    const routes = relay(200);
+    const helper = openPage('download.html', link, relay(404, false));
+    const body = stored(helper, [{ name: 'airpipe-message.txt', content: bytes }]);
+    routes['GET /raw/' + token] = () => ({ status: 200, bytes: body });
+    const page = openPage('download.html', link, routes);
+    await page.settle();
+    await new Promise((r) => setTimeout(r, 30));
+    if (valid) {
+      assert.equal(page.text('message-text'), '<b>hello</b>\n');
+      assert.equal(page.elements['text-preview'].classList.contains('hidden'), false);
+      assert.equal(page.downloads.length, 0);
+      page.elements['save-text-btn'].listeners.click();
+      assert.equal(await page.downloads[0].blob.text(), '<b>hello</b>\n');
+    } else assert.equal(page.downloads.length, 1);
+  }
+});
+
 test('stored files are decrypted, saved, and kept for "Save files again"', async () => {
   const entries = [
     { name: 'a.txt', content: new TextEncoder().encode('first') },
@@ -153,6 +172,18 @@ async function live() {
 }
 
 const MSG = { METADATA: 0x01, COMPLETE: 0x03, ERROR: 0x04, CHUNK: 0x10, SESSION_END: 0x36 };
+
+test('live messages are previewed instead of downloaded', async () => {
+  const { page, deliver, meta } = await live();
+  const bytes = new TextEncoder().encode('hello\nworld');
+  await deliver(MSG.METADATA, meta('airpipe-message.txt', bytes.length));
+  await deliver(MSG.CHUNK, bytes);
+  await deliver(MSG.COMPLETE);
+  assert.equal(page.text('message-text'), 'hello\nworld');
+  assert.equal(page.downloads.length, 0);
+  await deliver(MSG.SESSION_END);
+  assert.equal(page.elements['text-preview'].classList.contains('hidden'), false);
+});
 
 test('a file sent through the relay is saved when every announced byte arrived', async () => {
   const { page, deliver, meta, ws } = await live();

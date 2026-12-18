@@ -7,7 +7,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="stylesheet" href="/static/style.css?v=20261208c">
+<link rel="stylesheet" href="/static/style.css?v=20261218a">
 </head>
 <body>
 
@@ -27,14 +27,25 @@
   </section>
 
   <section id="select" class="block hidden">
-    <h2>Drop file(s)</h2>
-    <p class="block-sub">It encrypts in your browser before any bytes leave. The relay only ever sees ciphertext. Multiple files send in one connection.</p>
-    <div class="drop-zone" id="dropzone">
+    <h2>What are you sending?</h2>
+    <p class="block-sub">The other device is waiting. Select files or enter a message to send it now.</p>
+    <div class="text-tabs" role="group" aria-label="What to send">
+      <button type="button" class="cta" id="choose-file" aria-pressed="true">File</button>
+      <button type="button" class="cta" id="choose-text" aria-pressed="false">Text</button>
+    </div>
+    <div class="drop-zone" id="dropzone" role="button" tabindex="0">
       <div class="drop-icon">+</div>
-      <div class="drop-label">tap to select or <strong>drop files</strong></div>
+      <div class="drop-label"><strong>Choose files</strong> or drop them here</div>
       <div class="drop-hint">any type · any size</div>
     </div>
     <input type="file" id="fileinput" multiple>
+    <div class="text-compose hidden" id="text-compose">
+      <label for="text-input">Your message · up to 1 MiB</label>
+      <textarea id="text-input" rows="6" autocomplete="off" spellcheck="false" placeholder="Type or paste a note, link, or snippet"></textarea>
+      <div id="text-error" role="alert"></div>
+      <button type="button" class="cta cta-primary" id="text-send">Send text</button>
+    </div>
+
   </section>
 
   <section id="preparing" class="block hidden">
@@ -70,7 +81,7 @@
     <div class="size-info" id="batch-done-size"></div>
     <p class="block-sub">Same secure link, send another batch whenever you’re ready.</p>
     <div class="batch-actions">
-      <button type="button" class="cta cta-primary" id="send-more-btn">Send more files</button>
+      <button type="button" class="cta cta-primary" id="send-more-btn">Send more</button>
     </div>
   </section>
 
@@ -97,6 +108,7 @@
 
 <script src="/static/nacl-fast.min.js"></script>
 <script src="/static/airpipe-protocol.js"></script>
+<script src="/static/compose.js"></script>
 <script>
 const CHUNK=64*1024;
 const NEGOTIATE_TIMEOUT_MS=15000;
@@ -194,7 +206,7 @@ ws.onclose=()=>{
 
 const dropzone=$('dropzone');
 const fileinput=$('fileinput');
-dropzone.addEventListener('click',()=>fileinput.click());
+bindComposer(sendFiles);
 fileinput.addEventListener('change',(e)=>{if(e.target.files.length)sendFiles(e.target.files)});
 $('send-more-btn').addEventListener('click',()=>{
   phase='select';

@@ -15,6 +15,7 @@ function element(id, classes) {
     disabled: false,
     style: {},
     listeners: {},
+    setAttribute(name, value) { this[name] = value; },
     classList: {
       add: (c) => set.add(c),
       remove: (c) => set.delete(c),
@@ -53,9 +54,10 @@ export function openPage(file, url, routes = {}) {
     settle: async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); },
   };
 
-  const [pathname, hash = ''] = url.split('#');
+  const [pathAndQuery, hash = ''] = url.split('#');
+  const [pathname, query = ''] = pathAndQuery.split('?');
   const location = {
-    pathname, hash: hash ? '#' + hash : '', protocol: 'http:', host: 'relay.test', origin: 'http://relay.test',
+    pathname, search: query ? '?' + query : '', hash: hash ? '#' + hash : '', protocol: 'http:', host: 'relay.test', origin: 'http://relay.test',
     reload() { page.reloaded = true; },
     set href(v) { page.wentTo = v; },
     get href() { return url; },

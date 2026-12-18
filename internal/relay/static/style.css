@@ -577,3 +577,18 @@ input[type=file] { display: none; }
 .accent { color: var(--accent); }
 .block-sub.fine { opacity: 0.74; font-size: 0.88rem; }
 .block-sub.spaced { margin-top: 22px; }
+
+.text-compose { margin-top: 24px; display: grid; gap: 10px; }
+.text-compose label { font-weight: 600; }
+.text-compose textarea { width: 100%; min-height: 150px; padding: 12px; box-sizing: border-box; resize: vertical; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; }
+.message-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 400px; overflow: auto; font: inherit; }
+.text-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.text-tabs [aria-pressed="true"] { background: #ff4f00; color: #1b1714; }
+
+.drop-zone:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.text-tabs .cta { flex: 1; justify-content: center; }
+.text-compose textarea { border-color: var(--border-strong); border-radius: 8px; background: var(--surface); }
+.text-compose .cta { justify-content: center; }
+#text-error:empty { display: none; }
+#text-error { color: var(--accent); }
+.download-tip:has(+ .hidden) { display:none; }

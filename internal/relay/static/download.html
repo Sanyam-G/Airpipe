@@ -7,7 +7,7 @@
 <link rel="icon" href="/static/favicon.ico?v=20261101a" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261101a">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=20261101a">
-<link rel="stylesheet" href="/static/style.css?v=20261208c">
+<link rel="stylesheet" href="/static/style.css?v=20261218a">
 </head>
 <body>
 
@@ -61,7 +61,7 @@
 
   <section id="ready-more" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 class="accent">Batch complete</h2>
+    <h2 class="accent">Received</h2>
     <div class="transport" id="paused-transport"></div>
     <div class="filename" id="paused-name">-</div>
     <div class="size-info" id="paused-size"></div>
@@ -72,11 +72,11 @@
 
   <section id="complete" class="block hidden">
     <div class="checkmark">✓</div>
-    <h2 class="accent">Session ended</h2>
+    <h2 class="accent">Transfer complete</h2>
     <div class="transport" id="done-transport"></div>
     <div class="filename" id="fname">-</div>
     <div class="size-info" id="file-size">-</div>
-    <p class="block-sub">If the download didn't trigger automatically, your browser may have blocked multiple downloads. Allow pop-ups for this site or check your downloads folder.</p>
+    <p class="block-sub download-tip">If the download didn't trigger automatically, your browser may have blocked multiple downloads. Allow pop-ups for this site or check your downloads folder.</p>
     <div class="batch-actions hidden" id="save-again-wrap">
       <button type="button" class="cta cta-primary" id="save-again-btn">Save files again</button>
     </div>
@@ -105,6 +105,15 @@
     <p class="block-sub" id="err-sub"></p>
   </section>
 
+  <section id="text-preview" class="block hidden">
+    <h2>Message</h2>
+    <pre id="message-text" class="message-preview"></pre>
+    <div class="batch-actions">
+      <button type="button" class="cta cta-primary" id="copy-text-btn">Copy text</button>
+      <button type="button" class="cta" id="save-text-btn">Save .txt</button>
+    </div>
+    <p id="copy-text-status" role="status"></p>
+  </section>
 </main>
 
 <footer class="bottom-strip">
@@ -218,6 +227,23 @@ function saveFile(name, blob) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+let messageBlob = null;
+function presentMessage(name, bytes, blob) {
+  if (name !== 'airpipe-message.txt' || bytes.length > 1048576) return false;
+  let value;
+  try { value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch (_) { return false; }
+  $('copy-text-status').textContent = '';
+  messageBlob = blob;
+  $('message-text').textContent = value;
+  $('text-preview').classList.remove('hidden');
+  return true;
+}
+$('copy-text-btn').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('message-text').textContent); $('copy-text-status').textContent = 'Copied'; }
+  catch (_) { $('copy-text-status').textContent = 'Could not copy. Select the text to copy it.'; }
+});
+$('save-text-btn').addEventListener('click', () => { if (messageBlob) saveFile('airpipe-message.txt', messageBlob); });
 function saveAllAgain() {
   // Browsers drop downloads started in the same instant; space them out.
   savedFiles.forEach((f, idx) => setTimeout(() => saveFile(f.name, f.blob), idx * 150));
@@ -380,9 +406,14 @@ async function runMailbox() {
     $('done-transport').textContent = 'mailbox · async';
     show('complete');
 
-    for (const ent of entries) savedFiles.push({ name: ent.name, blob: new Blob([ent.content]) });
-    $('save-again-wrap').classList.remove('hidden');
-    saveAllAgain();
+    for (const ent of entries) {
+      const blob = new Blob([ent.content]);
+      if (!presentMessage(ent.name, ent.content, blob)) {
+        savedFiles.push({ name: ent.name, blob });
+      }
+    }
+    if (savedFiles.length) { $('save-again-wrap').classList.remove('hidden'); saveAllAgain(); }
+    else if (messageBlob) $('fname').textContent = 'Text message';
   } catch (e) {
     showError(e.message || 'Download failed', 'interrupted');
   }
@@ -639,10 +670,16 @@ function finishOneFile() {
     return;
   }
   const blob = new Blob(receivedChunks);
+  let previewed = false;
+  if (metadata.filename === 'airpipe-message.txt' && bytesReceived <= 1048576) {
+    const bytes = new Uint8Array(bytesReceived);
+    let offset = 0;
+    for (const chunk of receivedChunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    previewed = presentMessage(metadata.filename, bytes, blob);
+  }
   receivedChunks = [];
-  savedFiles.push({ name: metadata.filename, blob });
-  saveFile(metadata.filename, blob);
-  lastSavedName = metadata.filename;
+  if (!previewed) { savedFiles.push({ name: metadata.filename, blob }); saveFile(metadata.filename, blob); }
+  lastSavedName = previewed ? 'Text message' : metadata.filename;
   lastSavedSize = metadata.size;
   totalSavedBytes += metadata.size;
   batchBytesSent += metadata.size;
@@ -655,7 +692,7 @@ function finishOneFile() {
   $('live-ptext').textContent = '0%';
   $('speed').textContent = '';
   const hint = $('recv-session-hint');
-  if (hint) hint.textContent = filesReceived >= 1 ? (filesReceived === 1 ? '1 file saved this session' : `${filesReceived} files saved this session`) : '';
+  if (hint) hint.textContent = filesReceived >= 1 ? (filesReceived === 1 ? '1 file received this session' : `${filesReceived} files received this session`) : '';
 }
 
 function pauseBetweenBatches() {
@@ -664,7 +701,7 @@ function pauseBetweenBatches() {
   $('paused-size').textContent = filesThisBatch <= 1 ? formatSize(lastSavedSize) : (formatSize(batchBytesSent) + ' total');
   $('paused-transport').textContent = transport === 'p2p' ? 'direct · WebRTC' : 'via relay';
   const pt = $('paused-total-session');
-  if (pt) pt.textContent = filesReceived > 0 ? `${filesReceived} saved this session (${formatSize(totalSavedBytes)})` : '';
+  if (pt) pt.textContent = filesReceived > 0 ? `${filesReceived} received this session (${formatSize(totalSavedBytes)})` : '';
   filesThisBatch = 0;
   batchBytesSent = 0;
   show('ready-more');
